@@ -128,9 +128,88 @@ summary{font-size:15px}#backupData{margin:12px 0}
 .readingBlock{margin:16px 0;padding:14px 16px;border-radius:12px;background:#f2f7f4;font-size:16px;line-height:1.85;color:#193838}
 .readingBlock p{margin:10px 0 0;text-indent:2em}
 .readingBlock a{font-size:14px;text-decoration:underline;text-underline-offset:3px}
+
+.sprint{background:linear-gradient(115deg,#103a3d 12%,#106157);padding:26px 32px}
+.sprint>svg{width:53%;height:auto;bottom:0;right:0;opacity:.97;mask-image:linear-gradient(90deg,transparent,#000 34%)}
+.sprint h1{font:700 35px/1.25 system-ui,"PingFang SC",sans-serif;letter-spacing:.02em;margin:5px 0 8px}
+.sprint h1 em{font-style:normal;font-size:1.1em;letter-spacing:-.03em}
+.sprint p{display:flex;gap:20px;flex-wrap:wrap;color:#e9f5f0}
+.sprint .actions{margin-top:19px}
+.sprint .btn.ghost{background:#154e4e}
+.sprint .btn.ghost:hover{background:#23645d}
+.plan{display:grid;grid-template-columns:1fr 1fr;column-gap:30px}
+.mainFocus{grid-row:1/3}
+.setFocus{grid-column:1/-1}
+.extras{grid-column:2;grid-row:2}
+.plan .panel{margin:0}
+.plan .title{margin-bottom:10px}
+.plan .text{min-height:38px}
+.modules{overflow:hidden;padding:0 19px}
+.moduleRow,.setLink{display:flex;align-items:center;text-align:left;gap:14px;width:100%;padding:15px 0}
+.moduleRow+.moduleRow,.setLink+.setLink{border-top:1px solid var(--line)}
+.moduleRow:hover,.setLink:hover{color:var(--green)}
+.moduleRow svg{flex-shrink:0;width:39px;height:39px;background:#ebf4ef;border-radius:12px;color:var(--green);padding:8px}
+.moduleName,.setLink>span:first-child{flex:1}
+.moduleName{display:flex;text-align:left;align-items:center;gap:13px}
+.moduleName svg{transition:background .15s}
+.moduleName:hover svg{background:#d9efe5}
+.moduleButtons{display:flex;align-items:center;gap:10px}
+.moduleButtons .text{min-height:42px;min-width:46px}
+.moduleButtons .btn{min-width:66px}
+.moduleRow .tag{color:#19604f}
+.sprint .btn{white-space:nowrap}
+.moduleName small{display:block;margin-top:3px;font-size:13px}
+.moduleName .tag{margin-left:9px;padding:1px 6px;vertical-align:2px}
+.chevron{font:24px/1 system-ui;color:#688581}
+.setLink strong{display:block;font-size:15px;margin-top:5px}
+.setFocus .modules{display:grid;grid-template-columns:1fr 1fr;column-gap:44px}
+.setFocus .setLink+.setLink{border:0}
+.browseAll .item{display:flex;padding:12px 0;font-size:14px}
+.browseAll .actions{margin-bottom:6px}
+.browseAll .item:last-child{padding-bottom:0}
+.paper .row h3{flex:1}
+.paper .row .tag{flex-shrink:0}
+#examBuilder{scroll-margin-top:106px}
+@media(max-width:820px){
+  .plan,.setFocus .modules{display:block}
+  .setFocus .setLink+.setLink{border-top:1px solid var(--line)}
+  .plan .title{margin:14px 0 6px}
+  .sprint{padding:20px}
+  .sprint h1{font-size:28px;margin:4px 0 6px}
+  .sprint .eyebrow{font-size:12px;letter-spacing:1px}
+  .sprint>svg{width:56%;top:-2px;right:-5%;bottom:auto;opacity:.83}
+  .sprint p{font-size:14px;gap:0 15px}
+  .sprint .actions{display:grid;grid-template-columns:1fr 1.1fr 1fr;gap:7px;margin-top:16px}
+  .sprint .btn{font-size:14px;padding:8px 2px}
+  .modules{padding:0 15px}
+  .moduleRow,.setLink{gap:10px;padding:13px 0}
+  .moduleName small{font-size:12px}
+  .moduleName{gap:9px}
+  .moduleButtons{gap:5px}
+  .moduleButtons .btn{min-width:59px}
+  .moduleRow svg{width:34px;height:34px;padding:7px;border-radius:10px}
+
+  .setLink strong{font-size:14px}
+}
+@media(min-width:490px) and (max-width:820px){
+  .sprint>svg{width:43%;top:auto;bottom:0}
+}
+@media(max-width:369px){
+  .sprint{padding:15px}
+  .sprint p{font-size:13px;gap:0 10px}
+  .sprint .btn{font-size:13px}
+  .modules{padding:0 12px}
+  .moduleRow,.setLink{gap:7px}
+  .moduleName small{font-size:11px}
+  .moduleName{gap:6px;font-size:15px}
+  .moduleButtons .text{min-width:40px}
+  .moduleButtons .btn{min-width:52px;padding:8px 9px}
+  .moduleRow svg{width:28px;height:28px;padding:5px}
+}
+
 </style></head>
 <body><section class="wrap panel" id="gate"><h2>随身练习册</h2><p class="sub" id="message">正在加载题库…</p><div id="recover" hidden><input type="text" autocomplete="off" id="fullLink" placeholder="粘贴完整的刷题链接"><button class="btn primary" id="unlock">打开题库</button></div></section>
-<script src="storage.js" defer></script><script src="practice.js?v=6" defer></script>
+<script src="storage.js" defer></script><script src="practice.js?v=7" defer></script>
 <script>'use strict';
 async function boot() {
   const box=document.querySelector('#gate'), err=document.querySelector('#message'), inp=document.querySelector('#fullLink');
