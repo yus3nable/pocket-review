@@ -1,6 +1,6 @@
 
 'use strict';
-async function startPractice(D,readFile){
+async function startPractice(D,readFile,cloud=null){
 const $=s=>document.querySelector(s),Q=D.q,S=D.s,sets=D.sets||[];
 // A fixed paper keeps its original order and its own attempt history, even when items overlap the practice bank.
 const allItems=Q.concat(sets.flatMap(p=>p.items)),I=Object.fromEntries(allItems.map(q=>[q.id,q])),main=$('#main'),dlg=$('#dialog');
@@ -65,10 +65,121 @@ function saveMark(id,ok,val,r=session,missed=false) {
     key:q.answer.slice(),exam:r.exam,origin:r.name});
   if(r.ended&&r.exam&&!r.reviewUid){r.updated=now;changedPapers.set(r.uid,r)}
 }
-function save(){
-  notebook.save({stars:db.stars,run:db.run,study,hasHistory:historyRows.size>0},[...changed.values()],[...changedPapers.values()]);
-  changed.clear();changedPapers.clear();
+// Clocks also cover removals, so an older phone cannot restore a removed star or a submitted exam.
+const account=initial.state?.account||{stars:{},closed:{},paused:{}};
+for(const id of Object.keys(db.stars))account.stars[id]??=1;
+let previousRun=db.run?JSON.parse(JSON.stringify(db.run)):null;
+let mounted=false;
+function toggleStar(id){
+  if(db.stars[id])delete db.stars[id];else db.stars[id]=true;
+  account.stars[id]=db.stars[id]?Date.now():-Date.now();
 }
+function trackRun(){
+  const r=db.run,old=previousRun;
+  if(old&&old.uid!==r?.uid&&!account.paused[old.uid])account.closed[old.uid]=true;
+  if(!r){previousRun=null;return}
+  const same=old?.uid===r.uid;
+  if(same&&JSON.stringify(old)===JSON.stringify(r))return;
+  const now=Date.now();
+  r.cloudAt=now;r.edits=r.edits||{};
+  for(const field of ['picks','draft','self']){
+    const was=same?old[field]:{};
+    for(const id of new Set([...Object.keys(was),...Object.keys(r[field])])){
+      if(JSON.stringify(was[id])!==JSON.stringify(r[field][id]))r.edits[id]=now;
+    }
+  }
+  previousRun=JSON.parse(JSON.stringify(r));
+}
+function ordered(dict){
+  return Object.fromEntries(Object.entries(dict).sort(([a],[b])=>a<b?-1:a>b?1:0));
+}
+function snapshot(){
+  const runs={...account.paused};
+  if(db.run)runs[db.run.uid]=db.run;
+  return {v:1,attempts:[...historyRows.values()].sort((a,b)=>a.uid<b.uid?-1:1),
+    papers:db.past,stars:ordered(account.stars),study:{...study,marks:ordered(study.marks),positions:ordered(study.positions)},
+    runs:ordered(runs),closed:ordered(account.closed)};
+}
+const runTime=r=>r.cloudAt||r.started;
+function mergeRun(a,b){
+  if(!a)return b;
+  const [latest,earlier]=runTime(a)>runTime(b)?[a,b]:[b,a];
+  latest.edits=latest.edits||{};
+  for(const id of earlier.ids){
+    const t=earlier.edits?.[id]||((id in earlier.picks||id in earlier.draft)?earlier.started:0);
+    if(t<=(latest.edits[id]||0))continue;
+    for(const field of ['picks','draft','self']){
+      if(id in earlier[field])latest[field][id]=earlier[field][id];else delete latest[field][id];
+    }
+    latest.edits[id]=t;
+  }
+  return latest;
+}
+function mergeCloud(b){
+  if(b.v!==1||!b.attempts||!b.runs||!b.study)throw Error('Unsupported data version');
+  const before=db.run,wasWorking=before&&session===before&&page==='work';
+  const oldStudy=study.updated;
+  let modified=false;
+  for(const a of b.attempts){
+    const local=historyRows.get(a.uid);
+    if(!local||local.updated<a.updated){remember(a);modified=true}
+  }
+  for(const [id,t] of Object.entries(b.stars)){
+    if(Math.abs(account.stars[id]||0)>=Math.abs(t))continue;
+    account.stars[id]=t;
+    if(t>0)db.stars[id]=true;else delete db.stars[id];
+    modified=true;
+  }
+  mergeStudy(b.study);
+  const papers=new Map(db.past.map(p=>[p.uid,p]));
+  for(const p of b.papers){
+    const prev=papers.get(p.uid);
+    if(!prev||(prev.updated||prev.ended)<(p.updated||p.ended)){
+      papers.set(p.uid,p);changedPapers.set(p.uid,p);modified=true;
+    }
+  }
+  db.past=[...papers.values()].sort((a,b)=>b.ended-a.ended);
+  Object.assign(account.closed,b.closed);
+  const runs={...account.paused};
+  if(before)runs[before.uid]=before;
+  for(const [id,r] of Object.entries(b.runs))runs[id]=mergeRun(runs[id],r);
+  for(const [id,r] of Object.entries(runs)){
+    if(account.closed[id]||papers.has(id))delete runs[id];
+    else if(!r.ids.every(q=>I[q]))throw Error('Unknown question');
+  }
+  const newest=Object.values(runs).sort((x,y)=>runTime(y)-runTime(x))[0]||null;
+  db.run=(wasWorking&&runs[before.uid])||newest;
+  if(db.run)delete runs[db.run.uid];
+  account.paused=runs;
+  const moved=JSON.stringify(previousRun)!==JSON.stringify(db.run);
+  previousRun=db.run?JSON.parse(JSON.stringify(db.run)):null;
+  save(true);
+  // Refresh the underlying page even when the account dialog initiated this sync.
+  if(mounted&&page==='home'){
+    main.innerHTML=home();
+  }else if(mounted&&page==='exam'&&(moved||modified)){
+    const fields=Array.from(main.querySelectorAll('select'),el=>[el.id,el.value]);
+    main.innerHTML=exam();
+    for(const [id,val] of fields){const el=document.getElementById(id);if(el)el.value=val}
+    estimate();
+  }else if(wasWorking){
+    session=db.run;
+    if(!session)go('home');
+    else if(moved&&!dlg.open&&document.activeElement?.id!=='writtenAnswer')go('work',false);
+  }else if(mounted&&!dlg.open){
+    if(page==='study'&&study.updated>oldStudy){syncRender=true;try{go('study')}finally{syncRender=false}}
+    else if((page==='mine'||page==='library')&&modified)showList();
+    else if(page==='records'&&modified)go('records',false);
+  }
+}
+let syncRender=false;
+function save(remote=false){
+  if(!remote)trackRun();
+  notebook.save({stars:db.stars,run:db.run,study,account,hasHistory:historyRows.size>0},[...changed.values()],[...changedPapers.values()]);
+  changed.clear();changedPapers.clear();
+  if(!remote)cloud?.changed();
+}
+
 const allRows=()=>[...historyRows.values()].sort((a,b)=>b.date-a.date);
 const summarize=rows=>{
   let ok=0,bad=0,missed=0,unrated=0;
@@ -181,7 +292,7 @@ function restoreBackup(txt){
   const group=new Map(db.past.map(p=>[p.uid,p]));
   for(const r of b.papers)if(!group.has(r.uid)||(group.get(r.uid).updated||0)<(r.updated||0)){group.set(r.uid,r);changedPapers.set(r.uid,r)}
   db.past=[...group.values()].sort((a,b)=>b.ended-a.ended);
-  Object.assign(db.stars,b.stars);
+  for(const id of Object.keys(b.stars))if(!db.stars[id])toggleStar(id);
   mergeStudy(b.study);
   if(!db.run&&b.run&&!group.has(b.run.uid))db.run=b.run;
   save();session=null;go('records');msg('合并完成，新增 '+count+' 条作答');
@@ -368,7 +479,7 @@ function afterStudyRender(){
     const card=document.getElementById('card-'+study.at);
     scrollBy(0,card.getBoundingClientRect().top-$('#studyBar').offsetHeight-8);
   }
-  saveStudy();
+  if(!syncRender)saveStudy();
 }
 function moreStudy(earlier){
   const cards=$('#studyCards');
@@ -497,7 +608,7 @@ function studyAction(a,v){
       refreshStudyCard(v);return;
     }
     case 'studyStar':
-      if(db.stars[v])delete db.stars[v];else db.stars[v]=true;
+      toggleStar(v);
       refreshStudyCard(v);return;
     default:return;
   }
@@ -506,7 +617,11 @@ function studyAction(a,v){
 
 function nav(){const cur=page==='study'?'home':page=='work'?origin:page;$('#nav').innerHTML=Object.entries(pages).map(([k,n])=>btn(n,'go',k,k==cur?'active':'')).join('')}
 function go(p,top=true){if(page==='study')leaveStudy();if(dlg.open)dlg.close();page=p;nav();main.innerHTML=({home,study:studyView,sources,guide,exam,mine:collection,records,backup,work:work,finish:finish,library,archive}[page]||home)();if(top)scrollTo(0,0);if($('#results'))showList();pictures();if(page==='study')afterStudyRender();if(page==='exam')estimate();tick()}
-function resumeBlock(){let r=db.run;if(!r||!r.ids.length)return '';return `<div class="panel row"><div><b>${r.exam?'模拟考试进行中':'上次练习'} · ${esc(r.name)}</b><div class="tiny">已答 ${Object.keys(r.picks).length} / ${r.ids.length} ${r.until?'<span class="time"></span>':''}</div></div>${btn('继续作答','resume','','btn primary small')}</div>`}
+function resumeBlock(){
+  const paused=Object.values(account.paused).sort((a,b)=>runTime(b)-runTime(a));
+  const line=(r,active)=>`<div class="panel row"><div><b>${r.exam?'模拟考试进行中':'上次练习'} · ${esc(r.name)}</b><div class="tiny">已答 ${Object.keys(r.picks).length} / ${r.ids.length} ${active&&r.until?'<span class="time"></span>':''}</div></div>${btn('继续作答',active?'resume':'resumeOther',active?'':r.uid,'btn primary small')}</div>`;
+  return (db.run?line(db.run,true):'')+paused.map(r=>line(r,false)).join('');
+}
 function bridge(){
   const cables=[185,382].map((x,j)=>Array.from({length:9},(_,i)=>{
     const y=40+j*13+i*6,w=12+i*9;
@@ -785,6 +900,16 @@ if(a=='go'||a=='home'){if(v=='sources')filters.year='';go(v||'home');return}
 switch(a){
 case 'companyGuide':guideTab=2;go('guide');break;
 case 'moduleRun':practiceModule(v);break;
+case 'account':cloud?.show(modal);break;
+case 'syncNow':cloud?.sync();break;
+case 'signOut':cloud?.logout();break;
+case 'resumeOther':{
+  const next=account.paused[v];if(!next)break;
+  if(db.run)account.paused[db.run.uid]=db.run;
+  delete account.paused[v];db.run=next;previousRun=null;
+  next.cloudAt=Date.now();previousRun=JSON.parse(JSON.stringify(next));
+  save();action('resume');break;
+}
 case 'added':list({added:true});break;
 case 'category':list({cat:v});break;case 'kind': list({kind:v});break;case 'library':list({done:v});break;
 case 'mine':list({},'',v);break;
@@ -827,7 +952,7 @@ case 'startExam':startExam();break;
 case 'past':session=db.past[+v];origin='exam';go('finish');break;
 case 'retry':start(stats(r).miss.filter(q=>r.exam||r.picks[q.id]),'错题重练');break;
 case 'close':dlg.close();break;
-case 'star':{if(db.stars[v])delete db.stars[v];else db.stars[v]=true;save();$('.fav').textContent=starred(I[v])?'★':'☆';msg(starred(I[v])?'已收藏':'已取消收藏');break}
+case 'star':{toggleStar(v);save();$('.fav').textContent=starred(I[v])?'★':'☆';msg(starred(I[v])?'已收藏':'已取消收藏');break}
 case 'pick':{if(r.ended||(!r.exam&&r.picks[id]))return;let prev=(r.exam?r.picks:r.draft)[id]||[],n=+v;write(type(q)!=='多选'?[n]:(prev.includes(n)?prev.filter(x=>x!==n):[...prev,n].sort()));go('work',false);break}
 case 'confirm':{if(r.exam||r.ended)return;let val=r.draft[id]??'';if(q.options.length&&!val.length)return;r.picks[id]=val;saveMark(id,q.options.length?score(val,q):null,val);save();go('work',false);if($('.result').getBoundingClientRect().top>innerHeight-130)$('.result').scrollIntoView({block:'start'});break}
 case 'self':r.self[id]=v=='ok';saveMark(id,v=='ok',r.picks[id]||'');
@@ -850,6 +975,8 @@ document.addEventListener('input',e=>{if(e.target.id=='writtenAnswer')write(e.ta
 document.addEventListener('change',e=>{if(e.target.tagName!='SELECT'||dlg.contains(e.target))return;if($('#results')){filters[e.target.id]=e.target.value;limit=30;showList()}else if(page=='exam')estimate()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
 window.addEventListener('pageshow',()=>tick());
+if(cloud)await cloud.start({snapshot,merge:mergeCloud});
+mounted=true;
 go('home');setInterval(tick,1000);
 document.addEventListener('pointerdown',()=>{try{navigator.storage?.persist?.().catch(()=>{})}catch{}},{once:true});
 
