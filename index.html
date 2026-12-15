@@ -39,9 +39,79 @@ dialog.fallback{display:block;position:fixed;inset:0;z-index:20;height:max-conte
 .topicline{margin-top:14px}details{padding:12px 0 0;border:none;border-top:1px solid var(--line);border-radius:0}
 summary{font-size:15px}#backupData{margin:12px 0}
 @media(max-width:360px){.logrow .meta{font-size:12px}.historylink .tiny{font-size:13px}}
+
+.hero .actions .btn{white-space:nowrap}
+.study{max-width:740px}
+#studyBar{position:sticky;top:0;background:var(--bg);z-index:6;padding:4px 0 7px}
+.studyBack,.studyFilter,#studyCounter{display:flex;align-items:center;min-height:40px;color:var(--green);font-size:15px;font-weight:600;gap:5px}
+.studyBack{font-size:20px;letter-spacing:.5px;color:var(--ink)}
+.studyFilter{background:#fff;border:1px solid var(--line);border-radius:10px;padding:0 11px}
+#studyCounter{font-variant-numeric:tabular-nums;font-weight:500;padding:0 5px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#b7c9c4}
+.studyModes{display:grid;grid-template-columns:repeat(3,1fr);border-radius:12px;background:#e3ebe5;padding:4px;gap:4px;margin-top:10px}
+.studyModes button{min-height:40px;font-size:15px;font-weight:600;color:#486261;border-radius:9px}
+.studyModes [aria-pressed=true]{background:var(--ink);color:white}
+.studyScope{padding-top:6px;gap:8px}.studyScope button{color:var(--green);font-size:14px;min-height:32px}
+.studyScope button:first-child{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left}
+.studyScope button:last-child{flex-shrink:0}
+#studyBar .track{margin:9px 0 0;height:3px;background:#dee6e0}
+#studyCards{overflow-anchor:none}.studyCard{padding:12px 22px 8px;margin-top:12px;scroll-margin-top:136px}
+.studyCard .meta{gap:8px;font-size:14px}
+.studyCard .meta strong{color:#14665d;font-weight:700;font-size:15px;font-variant-numeric:tabular-nums}
+.studyCard .meta span:not(.tag){white-space:nowrap}
+.studyCard .row{gap:4px}
+.studyStar{min-width:42px;height:40px;color:#5b746f;font-size:25px;margin-right:-7px;flex:none}
+.studyStar[aria-pressed=true]{color:#ac7111}
+.studyCard h3{margin:4px 0 14px;font-size:17px;font-weight:600;line-height:1.7;white-space:pre-wrap}
+.studyOptions{display:grid;gap:6px}
+.studyChoice,.studyCorrect,.modelAnswer{padding:10px 13px;border-radius:10px;font-size:16px;line-height:1.6;overflow-wrap:anywhere}
+.studyChoice{display:flex;align-items:baseline;gap:10px;background:#f5f7f5}
+.studyChoice b{min-width:16px;font-weight:650}.studyChoice em{font-style:normal;margin-left:auto}
+.studyCorrect,.modelAnswer{background:#e4f3e9;color:#0b5448}
+.studyCorrect{font-weight:650}.modelAnswer strong{display:block;font-size:14px;margin-bottom:4px}
+.studyReveal{width:100%;min-height:44px;border-radius:10px;border:1px solid #abcdbe;color:var(--green);font-weight:600;margin-top:10px}
+.studyReason{margin:12px 0 0;font-size:15px;line-height:1.8;overflow-wrap:anywhere}
+.studySource{margin:9px 0 2px;line-height:1.7;overflow-wrap:anywhere}
+.studyMarks{display:flex;align-items:center;gap:8px;margin-top:14px;border-top:1px solid #e6eeea;padding-top:6px}
+.studyMarks button{font-size:14px;min-height:40px;font-weight:550}
+.studyMarks button[aria-pressed]{border-radius:10px;color:#455e5b;padding:0 12px;background:#f5f7f5}
+.studyMarks span{font-size:16px;margin-right:5px}
+.studyMarks [data-a=studyKnown][aria-pressed=true]{background:var(--green);color:white}
+.studyMarks [data-a=studyFocusMark][aria-pressed=true]{background:#f9e6b7;color:#805109}
+.studyMarks .text{margin-left:auto;min-width:44px}
+.studyFields{display:grid;gap:14px;margin:18px 0}
+.studyFields label{display:grid;grid-template-columns:6em minmax(0,1fr);align-items:center;font-size:15px}
+.studyFields .subsetCheck{display:flex;align-items:center;gap:9px;line-height:1.5}
+.studyFields input[type=checkbox]{appearance:auto;width:20px;height:20px;padding:0;accent-color:var(--green);flex:none}
+#jumpStudy input{width:100%;margin:12px 0;font-size:16px}
+#studyBefore,#studyEnd,.studyEmpty{text-align:center}
+#studyBefore button{min-height:42px}
+#studyEnd{padding:28px 0 15vh}#studyEnd .actions{justify-content:center;margin-top:14px}
+.studyEmpty button{margin-top:14px}
+.study .scans{overflow-x:auto;margin:10px 0}
+.study .scans .clip{min-width:550px}
+#results>.row{flex-wrap:wrap}#results>.row .actions{gap:6px}
+@media(max-width:820px){
+  .hero .actions{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+  .hero .actions .btn{padding:10px 2px}
+  .studyCard{padding:8px 16px 7px;margin-top:9px}
+  .studyCard h3{font-size:16px}
+  .studyCard .meta{font-size:13px;gap:6px}
+  .studyMarks button[aria-pressed]{padding:0 10px}
+  .study .tiny{font-size:13px}
+  .studyFields select{font-size:16px}
+  #results>.row .btn.small{padding:7px 9px}
+}
+@media(max-width:370px){
+  .hero .actions .btn{font-size:13px}
+  .studyMarks button[aria-pressed]{padding:0 7px}
+  .studyMarks{gap:5px}.studyMarks span{margin-right:3px}
+  .studyModes button{font-size:14px}.studyBack{font-size:18px}.studyFilter{padding:0 8px}
+  .studyCard{padding:8px 12px 6px}
+  #results>.row .actions{width:100%}#results>.row .actions button{flex:1;padding:7px 2px}
+}
 </style></head>
 <body><section class="wrap panel" id="gate"><h2>随身练习册</h2><p class="sub" id="message">正在加载题库…</p><div id="recover" hidden><input type="text" autocomplete="off" id="fullLink" placeholder="粘贴完整的刷题链接"><button class="btn primary" id="unlock">打开题库</button></div></section>
-<script src="storage.js" defer></script><script src="practice.js" defer></script>
+<script src="storage.js" defer></script><script src="practice.js?v=2" defer></script>
 <script>'use strict';
 async function boot() {
   const box=document.querySelector('#gate'), err=document.querySelector('#message'), inp=document.querySelector('#fullLink');

@@ -49,7 +49,7 @@ function saveMark(id,ok,val,r=session,missed=false) {
   if(r.ended&&r.exam&&!r.reviewUid){r.updated=now;changedPapers.set(r.uid,r)}
 }
 function save(){
-  notebook.save({stars:db.stars,run:db.run,hasHistory:historyRows.size>0},[...changed.values()],[...changedPapers.values()]);
+  notebook.save({stars:db.stars,run:db.run,study,hasHistory:historyRows.size>0},[...changed.values()],[...changedPapers.values()]);
   changed.clear();changedPapers.clear();
 }
 const allRows=()=>[...historyRows.values()].sort((a,b)=>b.date-a.date);
@@ -82,7 +82,7 @@ function backup(){
   return `<div class="row">${btn('返回答题记录','records','','text')}</div><h1 class="title">备份与恢复</h1>
   <div class="panel"><h2>本机记录</h2><p class="sub">${historyRows.size} 条作答，${db.past.length} 份模考试卷，${Object.keys(db.stars).length} 道收藏。</p><p class="hint">记录仅保存在当前浏览器。清理微信数据、换手机或切换浏览器前，请将备份另存到个人文件。</p><div class="actions btnrow">${btn('保存备份文件','export','','btn primary')}${btn('复制备份文本','copyBackup')}</div>
   <div class="actions btnrow">${btn('从文件恢复','import')}${btn('粘贴备份恢复','pasteBackup')}</div>
-  <p class="sub">恢复时会合并历史、试卷和收藏，重复导入不会重复计数。本机有未完成的练习时优先保留本机进度。备份包含你的作答内容，请妥善保管。</p></div>`
+  <p class="sub">恢复时会合并历史、试卷、收藏和背题标记，重复导入不会重复计数。本机有未完成的练习时优先保留本机进度。备份包含你的作答内容，请妥善保管。</p></div>`
 }
 let logBack=null;
 function showReview(uid){
@@ -102,7 +102,7 @@ function taskLog(id){
  const a=allRows().filter(x=>x.id===id);
  modal('本题作答记录',logPanel(a)+a.map(attemptCard).join(''));
 }
-function backupText(){return JSON.stringify({app:'pocket-review',v:3,exported:Date.now(),attempts:allRows(),stars:db.stars,run:db.run,papers:db.past})}
+function backupText(){return JSON.stringify({app:'pocket-review',v:3,exported:Date.now(),attempts:allRows(),stars:db.stars,study,run:db.run,papers:db.past})}
 function backupBox(paste){
  modal(paste?'粘贴备份':'复制备份文本',`<p class="sub">${paste?'粘贴完整备份文本，确认后合并。':'长按下方文本并全选复制，保存在自己的备忘录中。'}</p><textarea id="backupData" autocorrect="off" spellcheck="false" ${paste?'':'readonly'}></textarea>${paste?btn('确认合并','mergePaste','','btn primary'):''}`);
  const e=$('#backupData');if(!paste){e.value=backupText();e.focus();e.select()}
@@ -164,6 +164,7 @@ function restoreBackup(txt){
   for(const r of b.papers)if(!group.has(r.uid)||(group.get(r.uid).updated||0)<(r.updated||0)){group.set(r.uid,r);changedPapers.set(r.uid,r)}
   db.past=[...group.values()].sort((a,b)=>b.ended-a.ended);
   Object.assign(db.stars,b.stars);
+  mergeStudy(b.study);
   if(!db.run&&b.run&&!group.has(b.run.uid))db.run=b.run;
   save();session=null;go('records');msg('合并完成，新增 '+count+' 条作答');
  }catch{msg('备份无效，请选择完整的备份文件或文本')}
@@ -181,13 +182,276 @@ function modal(h,t){dlg.innerHTML=`<div class="row"><h2>${esc(h)}</h2>${btn('关
 function type(q){return q.options.length?(q.answer.length>1?'多选':q.options.length===2?'判断':'单选'):'主观'}
 const practiced=q=>!!db.marks[q.id],wrong=q=>db.marks[q.id]?.ok===false,starred=q=>!!db.stars[q.id],from=(q,id)=>q.source===id||q.also?.includes(id),pct=(x,n)=>n?Math.round(x/n*100)+'%':'—',shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a},score=(v,q)=>Array.isArray(v)&&v.length===q.answer.length&&v.every((t,i)=>t===q.answer[i]);
 const bySrc=id=>Q.filter(q=>from(q,id)),seen=()=>Q.filter(practiced),correct=()=>Q.filter(q=>db.marks[q.id]?.ok===true),unrated=()=>Q.filter(q=>practiced(q)&&db.marks[q.id].ok===null);
-function nav(){const cur=page=='work'?origin:page;$('#nav').innerHTML=Object.entries(pages).map(([k,n])=>btn(n,'go',k,k==cur?'active':'')).join('')}
-function go(p,top=true){if(dlg.open)dlg.close();page=p;nav();main.innerHTML=({home,sources,guide,exam,mine:collection,records,backup,work:work,finish:finish,library,archive}[page]||home)();if(top)scrollTo(0,0);if($('#results'))showList();pictures();tick()}
+
+// Reading and self-ratings never create graded attempts or replace a paused exercise.
+const studyModes={quick:'极速背题',full:'完整背题',cover:'遮挡答案'};
+const studyFlags={all:'全部题目',focus:'重点记忆',unlearned:'未掌握',known:'已掌握',star:'已收藏',wrong:'待订正'};
+const studyOrder=cats.flatMap(cat=>Q.filter(q=>q.category===cat));
+const studyYears=[...new Set(Q.map(q=>String(S[q.source].year)))].sort().reverse();
+const studyKinds=['公开题','原创','改编','延伸'];
+const blankScope=()=>({cat:'',year:'',kind:'',flag:'all',ids:[],label:''});
+function readStudy(value) {
+  const s={mode:'quick',scope:blankScope(),marks:{},at:'',updated:0};
+  if(!value)return s;
+  const validId=id=>typeof id==='string'&&Object.prototype.hasOwnProperty.call(I,id);
+  const oneOf=(x,choices,fallback)=>choices.includes(x)?x:fallback;
+  const f=value.scope||{};
+  s.mode=oneOf(value.mode,Object.keys(studyModes),'quick');
+  s.scope.cat=oneOf(f.cat,cats,'');
+  s.scope.year=oneOf(f.year,studyYears,'');
+  s.scope.kind=oneOf(f.kind,studyKinds,'');
+  s.scope.flag=oneOf(f.flag,Object.keys(studyFlags),'all');
+  if(Array.isArray(f.ids)){
+    s.scope.ids=[...new Set(f.ids.filter(validId))];
+    if(s.scope.ids.length)s.scope.label=String(f.label||'已选题目').slice(0,120);
+  }
+  if(validId(value.at))s.at=value.at;
+  if(Number.isSafeInteger(value.updated))s.updated=value.updated;
+  for(const [id,m] of Object.entries(value.marks||{})){
+    if(validId(id)&&m&&['','known','focus'].includes(m.tag)&&Number.isSafeInteger(m.updated)){
+      s.marks[id]={tag:m.tag,updated:m.updated};
+    }
+  }
+  return s;
+}
+let study=readStudy(initial.state?.study);
+function mergeStudy(value){
+  const other=readStudy(value);
+  for(const [id,m] of Object.entries(other.marks)){
+    if(!study.marks[id]||study.marks[id].updated<m.updated)study.marks[id]=m;
+  }
+  if(other.updated>study.updated)study={...other,marks:study.marks};
+}
+const studyTag=q=>study.marks[q.id]?.tag||'';
+function matchesFlag(q,flag){
+  if(flag==='wrong')return wrong(q);
+  if(flag==='star')return starred(q);
+  if(flag==='unlearned')return studyTag(q)!=='known';
+  return flag==='all'||studyTag(q)===flag;
+}
+function studyRows(f){
+  const base=f.ids.length?f.ids.map(id=>I[id]):studyOrder;
+  return base.filter(q=>(!f.cat||q.category===f.cat)&&(!f.year||String(S[q.source].year)===f.year)
+    &&(!f.kind||q.kind===f.kind)&&matchesFlag(q,f.flag));
+}
+const deck={rows:[],start:0,end:0,shown:new Set(),previous:'home',scroll:0};
+let studyTimer,scrollFrame;
+function saveStudy(){
+  clearTimeout(studyTimer);studyTimer=null;
+  study.updated=Date.now();
+  save();
+}
+function leaveStudy(){
+  cancelAnimationFrame(scrollFrame);scrollFrame=0;
+  if(studyTimer)saveStudy();
+}
+function showStudy(items,label){
+  if(page!=='study'){deck.previous=page;deck.scroll=scrollY}
+  if(items){
+    study.scope={...blankScope(),ids:items.map(q=>q.id),label};
+    study.at='';
+  }
+  deck.shown.clear();
+  go('study');
+}
+function studyToolbar(){
+  const f=study.scope;
+  const tags=[f.label,f.cat,f.year&&f.year+' 年',f.kind,f.flag!=='all'&&studyFlags[f.flag]].filter(Boolean);
+  return `<div id="studyBar">
+    <div class="row"><button data-a="studyBack" class="studyBack" aria-label="返回"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true"><path d="M12 4 6 10l6 6" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>快速背题</button>
+    <div class="actions"><button id="studyCounter" data-a="studyJump" aria-label="跳转题号" ${!deck.rows.length?'disabled':''}></button>
+    <button class="studyFilter" data-a="studyFilter"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M2 5h16M5 10h10M8 15h4" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"/></svg>筛选</button></div></div>
+    <div class="studyModes">${Object.entries(studyModes).map(([k,t])=>`<button data-a="studyMode" data-v="${k}" aria-pressed="${study.mode===k}">${t}</button>`).join('')}</div>
+    ${tags.length?`<div class="row studyScope"><button data-a="studyFilter">${esc(tags.join(' · '))}</button>${btn('清除筛选','studyReset','','text')}</div>`:''}
+    <div class="track"><i></i></div></div>`;
+}
+function studyView(){
+  deck.rows=studyRows(study.scope);
+  const index=Math.max(0,deck.rows.findIndex(q=>q.id===study.at));
+  study.at=deck.rows[index]?.id||'';
+  deck.start=Math.max(0,Math.floor(index/20)*20-20);
+  deck.end=Math.min(deck.rows.length,index+20);
+  return `<div class="quiz study">${studyToolbar()}
+    ${deck.rows.length?`<div id="studyBefore">${deck.start?btn('加载前面的题目','studyEarlier','','text'):''}</div>
+    <div id="studyCards">${deck.rows.slice(deck.start,deck.end).map((q,i)=>studyCard(q,deck.start+i)).join('')}</div>
+    <div id="studyEnd">${studyEnd()}</div>`:`<div class="panel studyEmpty"><h3>当前没有符合条件的题目</h3><p class="sub">可以调整筛选条件，或回到全部题目。</p>${btn('查看全部题目','studyReset','','btn primary')}</div>`}
+    </div>`;
+}
+function studyEnd(){
+  if(deck.end<deck.rows.length)return btn('继续加载','studyMore','','text');
+  return `<p class="sub">已到本组最后一题</p><div class="actions">${btn('从头再背','studyFirst')+btn('只看重点','studyFocus','','btn primary')}</div>`;
+}
+function studyAnswers(q,visible){
+  if(!q.options.length)return visible?`<div class="modelAnswer"><strong>参考作答</strong><div>${html(q.explanation)}</div></div>`:'';
+  if(q.pic)return visible?`<div class="studyCorrect">参考答案　${letters(q.answer)}</div>`:'';
+  const ids=study.mode==='quick'?q.answer:q.options.map((_,i)=>i);
+  return `<div class="studyOptions">${ids.map(i=>{
+    const correct=visible&&q.answer.includes(i);
+    return `<div class="studyChoice${correct?' studyCorrect':''}"><b>${ABC[i]}</b><span>${html(q.options[i])}</span>${correct&&study.mode!=='quick'?'<em aria-label="正确">✓</em>':''}</div>`
+  }).join('')}</div>`;
+}
+function studyCard(q,i){
+  const mode=study.mode,id=q.id,tag=studyTag(q);
+  const visible=mode!=='cover'||deck.shown.has(id);
+  const expanded=mode==='full'||deck.shown.has(id);
+  const reasoning=expanded&&q.options.length?(q.pic?clip(q,q.analysisPic):`<div class="studyReason">${html(q.explanation)}</div>`):'';
+  const note=expanded?`<div class="tiny studySource">${esc(S[q.source].title)} · ${esc(q.number)}${q.refs&&ref(q.refs)?'<br>'+esc(ref(q.refs)):''}</div>`:'';
+  const topic=`<span>${esc(q.category)} · ${type(q)} · ${esc(S[q.source].year)}</span>`;
+  return `<article class="panel studyCard" id="card-${id}" data-n="${i}">
+    <div class="row"><div class="meta"><strong>${String(i+1).padStart(2,'0')}</strong>${topic}${meta(q.kind,q.kind==='公开题'?'':'alt')}</div>
+    <button class="studyStar" data-a="studyStar" data-v="${id}" aria-label="收藏" aria-pressed="${starred(q)}">${starred(q)?'★':'☆'}</button></div>
+    ${q.pic?`<div class="tiny">原图可左右滑动查看</div>`+clip(q,q.pic):`<h3>${html(q.stem)}</h3>`}
+    ${q.repair&&visible?'<p class="tiny">'+esc(q.repair)+'</p>':''}
+    ${studyAnswers(q,visible)}
+    ${mode==='cover'?btn(visible?'收起答案':'查看答案','studyReveal',id,'studyReveal'):''}
+    ${reasoning}${note}
+    <div class="studyMarks">
+      <button data-a="studyKnown" data-v="${id}" aria-pressed="${tag==='known'}"><span>✓</span>已掌握</button>
+      <button data-a="studyFocusMark" data-v="${id}" aria-pressed="${tag==='focus'}"><span>⚑</span>重点记忆</button>
+      ${mode==='quick'?btn(expanded?'收起':q.options.length?'解析':'出处','studyReveal',id,'text'):''}
+    </div></article>`;
+}
+function studyPosition(i){
+  const n=deck.rows.length;
+  study.at=deck.rows[i]?.id||'';
+  $('#studyCounter').textContent=(n?i+1:0)+' / '+n;
+  $('#studyBar i').style.width=(n?(i+1)*100/n:0)+'%';
+}
+function afterStudyRender(){
+  const i=Math.max(0,deck.rows.findIndex(q=>q.id===study.at));
+  studyPosition(i);
+  if(i>0){
+    const card=document.getElementById('card-'+study.at);
+    scrollBy(0,card.getBoundingClientRect().top-$('#studyBar').offsetHeight-8);
+  }
+  saveStudy();
+}
+function moreStudy(earlier){
+  const cards=$('#studyCards');
+  const prev=deck.start;
+  if(earlier){
+    const first=cards.firstElementChild,top=first.getBoundingClientRect().top;
+    deck.start=Math.max(0,prev-20);
+    cards.insertAdjacentHTML('afterbegin',deck.rows.slice(deck.start,prev).map((q,i)=>studyCard(q,deck.start+i)).join(''));
+    if(!deck.start)$('#studyBefore').innerHTML='';
+    scrollBy(0,first.getBoundingClientRect().top-top);
+  }else if(deck.end<deck.rows.length){
+    const start=deck.end;
+    deck.end=Math.min(deck.rows.length,start+20);
+    cards.insertAdjacentHTML('beforeend',deck.rows.slice(start,deck.end).map((q,i)=>studyCard(q,start+i)).join(''));
+    $('#studyEnd').innerHTML=studyEnd();
+  }
+  pictures(cards);
+}
+function trackStudy(){
+  scrollFrame=0;
+  if(page!=='study'||!deck.rows.length||dlg.open)return;
+  if(deck.end<deck.rows.length&&$('#studyEnd').getBoundingClientRect().top<innerHeight+650)moreStudy(false);
+  const list=$('#studyCards').children,edge=$('#studyBar').getBoundingClientRect().bottom+52;
+  let lo=0,hi=list.length-1;
+  while(lo<hi){
+    const mid=(lo+hi+1)>>1;
+    if(list[mid].getBoundingClientRect().top<=edge)lo=mid;else hi=mid-1;
+  }
+  // The last card can be too short to reach the sticky toolbar.
+  const atEnd=deck.end===deck.rows.length&&scrollY>0&&
+    Math.ceil(scrollY+innerHeight)>=document.documentElement.scrollHeight-2;
+  const i=atEnd?deck.rows.length-1:Number(list[lo].dataset.n);
+  if(study.at!==deck.rows[i].id){
+    studyPosition(i);
+    clearTimeout(studyTimer);
+    studyTimer=setTimeout(saveStudy,250);
+  }
+}
+window.addEventListener('scroll',()=>{
+  if(page==='study'&&!scrollFrame)scrollFrame=requestAnimationFrame(trackStudy);
+},{passive:true});
+function flushStudy(){
+  if(page!=='study')return;
+  if(scrollFrame){cancelAnimationFrame(scrollFrame);trackStudy()}
+  if(studyTimer)saveStudy();
+}
+window.addEventListener('pagehide',flushStudy);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushStudy()});
+function studyFilter(){
+  const f=study.scope;
+  const opts=Object.entries(studyFlags).map(([k,t])=>[k,t+' · '+studyRows({...f,flag:k}).length]);
+  modal('筛选题目',`<div class="studyFields">
+    ${f.ids.length?`<label class="subsetCheck"><input type="checkbox" id="keepSubset" checked>限定在${esc(f.label)}（${f.ids.length} 题）</label>`:''}
+    <label>专项${select('studyCat',[['','全部专项'],...cats],f.cat,'专项')}</label>
+    <label>资料年份${select('studyYear',[['','全部年份'],...studyYears],f.year,'资料年份')}</label>
+    <label>题目来源${select('studyKind',[['','全部来源'],...studyKinds],f.kind,'题目来源')}</label>
+    <label>复习状态${select('studyFlag',opts,f.flag,'复习状态')}</label>
+    </div><p class="tiny">年份按资料标注。背题不计入答题正确率。</p>
+    <div class="actions">${btn('清除筛选','studyReset')+btn('查看 '+deck.rows.length+' 题','studyApply','','btn primary')}</div>`);
+}
+function pendingScope(){
+  const scope=$('#keepSubset')?.checked?{...study.scope}:blankScope();
+  return {...scope,cat:$('#studyCat').value,year:$('#studyYear').value,kind:$('#studyKind').value,flag:$('#studyFlag').value};
+}
+dlg.addEventListener('change',()=>{
+  if(!$('#studyFlag'))return;
+  const f=pendingScope();
+  for(const opt of $('#studyFlag').options){
+    opt.textContent=studyFlags[opt.value]+' · '+studyRows({...f,flag:opt.value}).length;
+  }
+  dlg.querySelector('[data-a="studyApply"]').textContent='查看 '+studyRows(f).length+' 题';
+});
+function refreshStudyCard(id){
+  const q=I[id],card=document.getElementById('card-'+id);
+  if(!matchesFlag(q,study.scope.flag)){
+    const n=Number(card.dataset.n);
+    study.at=(deck.rows[n+1]||deck.rows[n-1])?.id||'';
+    go('study');return;
+  }
+  card.outerHTML=studyCard(q,Number(card.dataset.n));
+  pictures(document.getElementById('card-'+id));
+  saveStudy();
+}
+function studyAction(a,v){
+  switch(a){
+    case 'studyOpen':showStudy();return;
+    case 'studyList':showStudy(rows,'当前题目列表');return;
+    case 'studySource':showStudy(bySrc(v),S[v].title);return;
+    case 'studyBack':go(deck.previous);scrollTo(0,deck.scroll);return;
+    case 'studyFilter':studyFilter();return;
+    case 'studyEarlier':moreStudy(true);return;
+    case 'studyMore':moreStudy(false);return;
+    case 'studyJump':{
+      const i=deck.rows.findIndex(q=>q.id===study.at);
+      modal('跳转题号',`<form id="jumpStudy"><label>当前范围共 ${deck.rows.length} 题<input type="number" id="readNo" min="1" max="${deck.rows.length}" value="${i+1}" required inputmode="numeric"></label><button class="btn primary">跳转</button></form>`);
+      $('#jumpStudy').onsubmit=e=>{e.preventDefault();const row=deck.rows[Number($('#readNo').value)-1];if(row){study.at=row.id;go('study')}};
+      $('#readNo').select();return;
+    }
+    case 'studyMode':if(study.mode===v)return;flushStudy();study.mode=v;deck.shown.clear();go('study');return;
+    case 'studyApply':study.scope=pendingScope();break;
+    case 'studyReset':study.scope=blankScope();break;
+    case 'studyFirst':break;
+    case 'studyFocus':study.scope.flag='focus';break;
+    case 'studyReveal':
+      if(deck.shown.has(v))deck.shown.delete(v);else deck.shown.add(v);
+      refreshStudyCard(v);return;
+    case 'studyKnown':
+    case 'studyFocusMark':{
+      const tag=a==='studyKnown'?'known':'focus';
+      study.marks[v]={tag:studyTag(I[v])===tag?'':tag,updated:Date.now()};
+      refreshStudyCard(v);return;
+    }
+    case 'studyStar':
+      if(db.stars[v])delete db.stars[v];else db.stars[v]=true;
+      refreshStudyCard(v);return;
+    default:return;
+  }
+  study.at='';deck.shown.clear();go('study');
+}
+
+function nav(){const cur=page==='study'?'home':page=='work'?origin:page;$('#nav').innerHTML=Object.entries(pages).map(([k,n])=>btn(n,'go',k,k==cur?'active':'')).join('')}
+function go(p,top=true){if(page==='study')leaveStudy();if(dlg.open)dlg.close();page=p;nav();main.innerHTML=({home,study:studyView,sources,guide,exam,mine:collection,records,backup,work:work,finish:finish,library,archive}[page]||home)();if(top)scrollTo(0,0);if($('#results'))showList();pictures();if(page==='study')afterStudyRender();tick()}
 function resumeBlock(){let r=db.run;if(!r||!r.ids.length)return '';return `<div class="panel row"><div><b>${r.exam?'模拟考试进行中':'上次练习'} · ${esc(r.name)}</b><div class="tiny">已答 ${Object.keys(r.picks).length} / ${r.ids.length} ${r.exam?'<span class="time"></span>':''}</div></div>${btn('继续作答','resume','','btn primary small')}</div>`}
 function home(){
 let count=seen().length,bad=Q.filter(wrong).length,totals=summarize(historyRows.values());
 let lines=Array.from({length:21},(_,i)=>`<path d="M-40 ${255+i*5} C120 ${205-i*1.7} 120 ${270-i*2} 267 ${153+i*4} S455 ${194-i*5} 610 ${49+i*4} S760 85 810 60" />`).join('');
-return `<div class="hero"><svg viewBox="0 0 750 270" preserveAspectRatio="xMaxYMax slice" fill="none" stroke="#b4d6be" stroke-opacity=".45" stroke-width="1.1">${lines}</svg><div class="eyebrow">2026　/　个人备考</div><h1>财务管理岗笔试练习</h1><p>${Q.length} 道练习　·　含 ${Q.filter(q=>q.kind==='公开题').length} 道公开资料题</p><div class="actions">${btn('今日 20 题','daily','','btn gold')}${btn('全部题目','library','','btn ghost')}</div></div>
+return `<div class="hero"><svg viewBox="0 0 750 270" preserveAspectRatio="xMaxYMax slice" fill="none" stroke="#b4d6be" stroke-opacity=".45" stroke-width="1.1">${lines}</svg><div class="eyebrow">2026　/　个人备考</div><h1>财务管理岗笔试练习</h1><p>${Q.length} 道练习　·　含 ${Q.filter(q=>q.kind==='公开题').length} 道公开资料题</p><div class="actions">${btn('快速背题','studyOpen','','btn gold')+btn('今日 20 题','daily','','btn ghost')}${btn('全部题目','library','','btn ghost')}</div></div>
 ${resumeBlock()}<div class="strip">${[[count,'已练题目','library','done'],[totals.pct,'累计正确率','records',''],[bad,'待订正','mine','wrong'],[Q.filter(starred).length,'已收藏','mine','star']].map(([a,b,c,d])=>btnStat(a,b,c,d)).join('')}</div>
 <div class="historylink"><span class="tiny">累计答对 ${totals.ok} 次 · 答错 ${totals.bad} 次</span>${btn('查看答题记录','records','','text')}</div>
 ${title('专项练习',btn('随机刷题','random','','text'))}<div class="grid">${cats.map(c=>{let a=Q.filter(q=>q.category===c),n=a.filter(practiced).length;return `<button class="tile" data-a="category" data-v="${c}"><div class="row"><h3>${c}</h3></div>${bar(n,a.length)}<small>已练 ${n} / ${a.length}</small></button>`}).join('')}</div>
@@ -200,7 +464,7 @@ if(filters.year&&filters.year!='全部'&&filters.year!=t)return '';
 let list=Object.values(S).filter(s=>{if(s.id.startsWith('da')||['finbao','finhui','finda'].includes(s.id))return t=='财务专项';if(s.id.startsWith('fin')||s.id=='sd')return t=='命题依据';return s.year===t});
 return title(t+(typeof t=='number'?' 年':''),meta(list.length+' 份'))+list.map(s=>{
 let a=bySrc(s.id),n=a.filter(q=>q.kind=='公开题').length,raw=D.raw[s.id],pic=D.pics[s.id],pdf=D.pdfs[s.id];
-return `<article class="panel"><div class="meta">${meta(s.year+' 年')}${n+' 道公开题'} · ${a.length-n} 道配套练习</div><h3 class="sourceTitle" style="margin-top:7px">${esc(s.title)}</h3><p class="sub">${esc(s.note)}</p><div class="actions btnrow">${n?btn('练公开题','original',s.id,'btn small primary'):''}${a.length?btn('题目列表','source',s.id,'btn small'):''}${raw||pic?btn(pic?'查看 '+pic.length+' 页原图':'查看原文','archive',s.id,'btn small'):''}${pdf?btn('查看 PDF','pdf',s.id,'btn small'):''}</div></article>`}).join('')}).join('')}</div>`}
+return `<article class="panel"><div class="meta">${meta(s.year+' 年')}${n+' 道公开题'} · ${a.length-n} 道配套练习</div><h3 class="sourceTitle" style="margin-top:7px">${esc(s.title)}</h3><p class="sub">${esc(s.note)}</p><div class="actions btnrow">${n?btn('练公开题','original',s.id,'btn small primary'):''}${a.length?btn('背题','studySource',s.id,'btn small')+btn('题目列表','source',s.id,'btn small'):''}${raw||pic?btn(pic?'查看 '+pic.length+' 页原图':'查看原文','archive',s.id,'btn small'):''}${pdf?btn('查看 PDF','pdf',s.id,'btn small'):''}</div></article>`}).join('')}).join('')}</div>`}
 async function readText(k){
   const target=$('#rawText');if(!target)return;
   target.textContent='正在加载原文…';
@@ -219,7 +483,7 @@ function collection(){return `<h1>错题与收藏</h1><div class="tabs">${[['wro
 function showList(){
 let a=page=='mine'?Q.filter(mine=='star'?starred:mine=='wrong'?wrong:practiced).sort((a,b)=>(db.marks[b.id]?.date||0)-(db.marks[a.id]?.date||0)):source?bySrc(source):Q;
 rows=a.filter(q=>(!filters.cat||q.category==filters.cat)&&(!filters.kind||q.kind==filters.kind)&&(!filters.type||type(q)==filters.type)&&(!filters.done||practiced(q)==(filters.done=='done'))&&(!filters.query||[q.stem,q.topic,...q.options,S[q.source].title].join(' ').toLowerCase().includes(filters.query.trim().toLowerCase())));
-$('#results').innerHTML=`<div class="row"><strong>${rows.length} 道题</strong><div class="actions">${btn('顺序练习','begin','seq','btn primary small',!rows.length)}${btn('随机练习','begin','shuffle','btn small',!rows.length)}</div></div><div class="panel">${rows.length?rows.slice(0,limit).map((q,i)=>`<button class="item" data-a="at" data-v="${i}"><div class="meta">${meta(q.category)}${meta(q.kind,q.kind=='公开题'?'':'alt')} ${type(q)} · ${S[q.source].year} ${starred(q)?'★':''} ${wrong(q)?meta('待订正','bad'):practiced(q)?'已练':''}</div><span class="excerpt">${esc(q.pic?S[q.source].title+' · '+q.stem:q.stem)}</span></button>`).join(''):'<p class="sub">当前没有符合条件的题目。</p>'}${rows.length>limit?btn('继续显示 30 道','more','','text'):''}</div>`}
+$('#results').innerHTML=`<div class="row"><strong>${rows.length} 道题</strong><div class="actions">${btn('背题','studyList','','btn small',!rows.length)+btn('顺序练习','begin','seq','btn primary small',!rows.length)}${btn('随机练习','begin','shuffle','btn small',!rows.length)}</div></div><div class="panel">${rows.length?rows.slice(0,limit).map((q,i)=>`<button class="item" data-a="at" data-v="${i}"><div class="meta">${meta(q.category)}${meta(q.kind,q.kind=='公开题'?'':'alt')} ${type(q)} · ${S[q.source].year} ${starred(q)?'★':''} ${wrong(q)?meta('待订正','bad'):practiced(q)?'已练':''}</div><span class="excerpt">${esc(q.pic?S[q.source].title+' · '+q.stem:q.stem)}</span></button>`).join(''):'<p class="sub">当前没有符合条件的题目。</p>'}${rows.length>limit?btn('继续显示 30 道','more','','text'):''}</div>`}
 function list(fields={},src='',mode=''){source=src;filters={year:filters.year,...fields};mine=mode;limit=30;go(mode?'mine':'library')}
 function exam(){return `<h1>模拟考试</h1><p class="sub">自主组卷，满分 100 分。每道客观题等分，多选需完全选对。主观题单独自评，成绩不计入客观分。</p>${resumeBlock()}
 <div class="panel"><h2>组卷设置</h2><div class="examfields">
@@ -284,10 +548,11 @@ async function loadImage(img) {
 const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
   for(const {target,isIntersecting} of entries)if(isIntersecting){observer.unobserve(target);loadImage(target)}
 },{rootMargin:'600px 0px'}):null;
-function pictures(){
-  observer?.disconnect();
-  for(let img of main.querySelectorAll('img[data-picture]')){
-    if(observer&&img.classList.contains('archive'))observer.observe(img);else loadImage(img)
+function pictures(root=main){
+  if(root===main)observer?.disconnect();
+  for(let img of root.querySelectorAll('img[data-picture]:not([data-watching])')){
+    img.dataset.watching='true';
+    if(observer&&(page==='study'||img.classList.contains('archive')))observer.observe(img);else loadImage(img)
   }
 }
 async function localPDF(k){
@@ -305,6 +570,7 @@ function write(v){let r=session,id=r.ids[r.pos],dest=r.exam?r.picks:r.draft;if(!
 function doSubmit(){let r=session;let remaining=r.ids.length-Object.keys(r.picks).length;
 modal(r.exam?'交卷确认':'结束本轮练习',`<p class="sub">${remaining?'有 '+remaining+' 道题尚未作答。':'所有题目均已作答。'}${r.exam?'未答的客观题按错误计算。':'已提交的答案会保留。'}</p><div class="actions">${btn('继续答题','close')}${btn(r.exam?'确认交卷':'查看小结','final','','btn primary')}</div>`)}
 function action(a,v){
+if(a.startsWith('study'))return studyAction(a,v);
 let r=session,id=r?.ids[r.pos],q=I[id];
 if(a=='go'||a=='home'){if(v=='sources')filters.year='';go(v||'home');return}
 switch(a){
@@ -363,7 +629,7 @@ case 'import':$('#import').click();break;
 }}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-a]');if(b&&!b.disabled)action(b.dataset.a,b.dataset.v||'')});
 document.addEventListener('input',e=>{if(e.target.id=='writtenAnswer')write(e.target.value);if(e.target.id=='search'){filters.query=e.target.value;limit=30;showList()}});
-document.addEventListener('change',e=>{if(e.target.tagName!='SELECT')return;if($('#results')){filters[e.target.id]=e.target.value;limit=30;showList()}else if(page=='exam')estimate()});
+document.addEventListener('change',e=>{if(e.target.tagName!='SELECT'||dlg.contains(e.target))return;if($('#results')){filters[e.target.id]=e.target.value;limit=30;showList()}else if(page=='exam')estimate()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
 window.addEventListener('pageshow',()=>tick());
 go('home');setInterval(tick,1000);
