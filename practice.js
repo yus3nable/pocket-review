@@ -1,7 +1,9 @@
 
 'use strict';
 async function startPractice(D,readFile){
-const $=s=>document.querySelector(s),Q=D.q,S=D.s,I=Object.fromEntries(Q.map(q=>[q.id,q])),main=$('#main'),dlg=$('#dialog');
+const $=s=>document.querySelector(s),Q=D.q,S=D.s,sets=D.sets||[];
+// A fixed paper keeps its original order and its own attempt history, even when items overlap the practice bank.
+const allItems=Q.concat(sets.flatMap(p=>p.items)),I=Object.fromEntries(allItems.map(q=>[q.id,q])),main=$('#main'),dlg=$('#dialog');
 const cats=['集团知识','财务专业','资料分析','主观题','言语理解','判断推理','数量关系','公共基础'],pages={home:'练习',sources:'历年题库',guide:'知识手册',exam:'模拟考试',mine:'错题收藏'},ABC='ABCDEFGH';
 const esc=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x])), html=(x)=>esc(x).replace(/\n/g,'<br>');
 let db={marks:{},stars:{},answers:{},past:[],run:null},page='home',origin='home',session,source='',filters={cat:'',kind:'',year:'',query:'',type:''},mine='wrong',guideTab=0,limit=30,toastId;
@@ -44,7 +46,7 @@ function saveMark(id,ok,val,r=session,missed=false) {
   r.uid=r.uid||notebook.freshId();
   const uid=r.reviewUid||r.uid+':'+id,prev=historyRows.get(uid);
   const now=Date.now(),q=I[id];
-  remember({id,uid,ok,val,missed,date:prev?.date||now,updated:now,
+  remember({id,uid,ok:q.noScore?null:ok,val,missed,date:prev?.date||now,updated:now,
     key:q.answer.slice(),exam:r.exam,origin:r.name});
   if(r.ended&&r.exam&&!r.reviewUid){r.updated=now;changedPapers.set(r.uid,r)}
 }
@@ -60,17 +62,17 @@ const summarize=rows=>{
 };
 const formatDate=d=>{const t=new Date(d),pad=n=>String(n).padStart(2,'0');return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate())+' '+pad(t.getHours())+':'+pad(t.getMinutes())+':'+pad(t.getSeconds())};
 const letters=v=>Array.isArray(v)?v.map(i=>ABC[i]).join('')||'未答':v||'未填写';
-const label=a=>a.missed?'未答':a.ok===null?'待自评':a.ok?'答对':'答错';
+const label=a=>I[a.id]?.noScore?'不计分':a.missed?'未答':a.ok===null?'待自评':a.ok?'答对':'答错';
 function attemptCard(a){
   const q=I[a.id];
-  return `<button class="item logrow" data-a="review" data-v="${esc(a.uid)}"><div class="meta">${meta(label(a),a.ok===false?'bad':a.ok===null?'alt':'')}${meta(q.category)}${a.exam?'模考':'练习'} · ${formatDate(a.date)}</div><span class="excerpt">${esc(q.pic?S[q.source].title+' · '+q.stem:q.stem)}</span><span class="tiny excerpt">我的作答　${esc(letters(a.val))}${q.options.length?'　　 参考答案　'+esc(letters(a.key)):''}</span></button>`
+  return `<button class="item logrow" data-a="review" data-v="${esc(a.uid)}"><div class="meta">${meta(label(a),a.ok===false?'bad':a.ok===null?'alt':'')}${meta(q.category)}${a.exam?'模考':'练习'} · ${formatDate(a.date)}</div><span class="excerpt">${esc(q.pic?S[q.source].title+' · '+q.stem:q.stem)}</span><span class="tiny excerpt">我的作答　${esc(letters(a.val))}${q.options.length&&!q.noScore?'　　 参考答案　'+esc(letters(a.key)):''}</span></button>`
 }
 function logPanel(rows){
  const stat=summarize(rows);
- return `<div class="strip">${[[stat.total,'已判分'],[stat.ok,'答对'],[stat.bad,'答错'],[stat.pct,'正确率']].map(([n,s])=>'<div class="stat"><b>'+n+'</b><small>'+s+'</small></div>').join('')}</div><p class="tiny">每次作答独立统计，含主观题自评。另有 ${stat.unrated} 次待自评、${stat.missed} 次模考未答。</p>`
+ return `<div class="strip">${[[stat.total,'已判分'],[stat.ok,'答对'],[stat.bad,'答错'],[stat.pct,'正确率']].map(([n,s])=>'<div class="stat"><b>'+n+'</b><small>'+s+'</small></div>').join('')}</div><p class="tiny">每次作答独立统计，含主观题自评。另有 ${stat.unrated} 次未计分、${stat.missed} 次模考未答。</p>`
 }
 function records(){
- const list=allRows(),rows=list.filter(a=>viewMode==='all'||(viewMode==='wrong'&&a.ok===false&&!a.missed)||(viewMode==='right'&&a.ok===true)||(viewMode==='missed'&&a.missed)||(viewMode==='self'&&a.ok===null));
+ const list=allRows(),rows=list.filter(a=>viewMode==='all'||(viewMode==='wrong'&&a.ok===false&&!a.missed)||(viewMode==='right'&&a.ok===true)||(viewMode==='missed'&&a.missed)||(viewMode==='self'&&a.ok===null&&!I[a.id].noScore));
  return `<div class="row"><h1>答题记录</h1>${btn('备份与恢复','backup','','btn small')}</div>${logPanel(list)}
  <div class="panel"><div class="row"><strong>练习进度</strong><span>${seen().length} / ${Q.length} 题</span></div>${bar(seen().length,Q.length)}
  <details><summary>查看各专项统计</summary>${cats.map(c=>{const qs=Q.filter(q=>q.category===c),st=summarize(list.filter(a=>I[a.id].category===c));return `<div class="row topicline"><b>${c}</b><span class="tiny">已练 ${qs.filter(practiced).length}/${qs.length}　正确率 ${st.pct}</span></div>`}).join('')}</details></div>
@@ -125,8 +127,8 @@ function restoreBackup(txt){
   const validUid=u=>typeof u==='string'&&/^[A-Za-z0-9:_-]{1,150}$/.test(u);
   function check(test){if(!test)throw Error('invalid')}
   function checkPaper(r,finished){
-    check(validUid(r.uid)&&Array.isArray(r.ids)&&r.ids.length&&r.ids.length<=Q.length&&r.ids.every(valid)&&new Set(r.ids).size===r.ids.length);
-    check(Number.isInteger(r.pos)&&r.ids[r.pos]&&typeof r.name==='string'&&typeof r.exam==='boolean'&&timestamp(r.started)&&(!r.exam||timestamp(r.until)));
+    check(validUid(r.uid)&&Array.isArray(r.ids)&&r.ids.length&&r.ids.length<=allItems.length&&r.ids.every(valid)&&new Set(r.ids).size===r.ids.length);
+    check(Number.isInteger(r.pos)&&r.ids[r.pos]&&typeof r.name==='string'&&typeof r.exam==='boolean'&&timestamp(r.started)&&(!r.exam||r.until===0||timestamp(r.until)));
     check(!r.reviewId&&!r.reviewUid&&typeof r.self==='object'&&r.self);
     for(let arr of [r.picks,r.draft])for(let [id,val] of Object.entries(arr))check(r.ids.includes(id)&&answer(id,val));
     for(let [id,v] of Object.entries(r.self))check(r.ids.includes(id)&&typeof v==='boolean');
@@ -148,7 +150,8 @@ function restoreBackup(txt){
   for(let a of b.attempts){
     check(validUid(a.uid)&&a.uid.endsWith(':'+a.id)&&answer(a.id,a.val)&&typeof a.origin==='string'&&typeof a.exam==='boolean'&&typeof a.missed==='boolean'&&timestamp(a.date)&&timestamp(a.updated)&&[true,false,null].includes(a.ok));
     check(Array.isArray(a.key)&&a.key.every(i=>Number.isInteger(i)&&I[a.id].options[i]!==undefined));
-    if(I[a.id].options.length)check(a.ok===(!a.missed&&a.val.length===a.key.length&&a.val.every((v,i)=>v===a.key[i])));
+    if(I[a.id].noScore)check(a.ok===null);
+    else if(I[a.id].options.length)check(a.ok===(!a.missed&&a.val.length===a.key.length&&a.val.every((v,i)=>v===a.key[i])));
   }
   for(const r of b.papers)checkPaper(r,true);
   if(b.run)checkPaper(b.run,false);
@@ -179,7 +182,7 @@ function btn(text,action,arg='',cls='btn',disabled=false){return `<button ${acti
 const meta=(t,c='')=>`<span class="tag ${c}">${esc(t)}</span>`,title=(a,b='')=>`<div class="row title"><h2>${a}</h2>${b}</div>`,bar=(n,total)=>`<div class="track"><i style="width:${total?Math.min(100,n/total*100):0}%"></i></div>`;
 function select(id,arr,v='',label=''){return `<select aria-label="${label||id}" id="${id}">`+arr.map(x=>{let [k,n]=Array.isArray(x)?x:[x,x];return `<option value="${esc(k)}" ${String(v)==String(k)?'selected':''}>${esc(n)}</option>`}).join('')+'</select>'}
 function modal(h,t){dlg.innerHTML=`<div class="row"><h2>${esc(h)}</h2>${btn('关闭','close','','text')}</div>${t}`;if(!dlg.open)dlg.showModal();let u=dlg.querySelector('.here');if(u)u.scrollIntoView({block:'center'})}
-function type(q){return q.options.length?(q.answer.length>1?'多选':q.options.length===2?'判断':'单选'):'主观'}
+function type(q){return q.options.length?(q.multiple||q.answer.length>1?'多选':q.options.length===2?'判断':'单选'):'主观'}
 const practiced=q=>!!db.marks[q.id],wrong=q=>db.marks[q.id]?.ok===false,starred=q=>!!db.stars[q.id],from=(q,id)=>q.source===id||q.also?.includes(id),pct=(x,n)=>n?Math.round(x/n*100)+'%':'—',shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a},score=(v,q)=>Array.isArray(v)&&v.length===q.answer.length&&v.every((t,i)=>t===q.answer[i]);
 const bySrc=id=>Q.filter(q=>from(q,id)),seen=()=>Q.filter(practiced),correct=()=>Q.filter(q=>db.marks[q.id]?.ok===true),unrated=()=>Q.filter(q=>practiced(q)&&db.marks[q.id].ok===null);
 
@@ -188,7 +191,7 @@ const studyModes={quick:'极速背题',full:'完整背题',cover:'遮挡答案'}
 const studyFlags={all:'全部题目',focus:'重点记忆',unlearned:'未掌握',known:'已掌握',star:'已收藏',wrong:'待订正'};
 const studyOrder=cats.flatMap(cat=>Q.filter(q=>q.category===cat));
 const studyYears=[...new Set(Q.map(q=>String(S[q.source].year)))].sort().reverse();
-const studyKinds=['公开题','原创','改编','延伸'];
+const studyKinds=['公开题','原创','改编','延伸','模拟卷'];
 const blankScope=()=>({cat:'',year:'',kind:'',flag:'all',ids:[],label:''});
 function readStudy(value) {
   const s={mode:'quick',scope:blankScope(),marks:{},at:'',updated:0};
@@ -283,6 +286,10 @@ function studyEnd(){
 }
 function studyAnswers(q,visible){
   if(!q.options.length)return visible?`<div class="modelAnswer"><strong>参考作答</strong><div>${html(q.explanation)}</div></div>`:'';
+  if(q.noScore){
+    const options=q.pic?'':'<div class="studyOptions">'+q.options.map((o,i)=>`<div class="studyChoice"><b>${ABC[i]}</b><span>${html(o)}</span></div>`).join('')+'</div>';
+    return options+(visible?`<div class="hint"><b>争议题 · 不计分</b><br>${html(q.explanation)}</div>`:'');
+  }
   if(q.pic)return visible?`<div class="studyCorrect">参考答案　${letters(q.answer)}</div>`:'';
   const ids=study.mode==='quick'?q.answer:q.options.map((_,i)=>i);
   return `<div class="studyOptions">${ids.map(i=>{
@@ -294,7 +301,7 @@ function studyCard(q,i){
   const mode=study.mode,id=q.id,tag=studyTag(q);
   const visible=mode!=='cover'||deck.shown.has(id);
   const expanded=mode==='full'||deck.shown.has(id);
-  const reasoning=expanded&&q.options.length?(q.pic?clip(q,q.analysisPic):`<div class="studyReason">${html(q.explanation)}</div>`):'';
+  const reasoning=expanded&&q.options.length&&!q.noScore?(q.pic?analysisImage(q):`<div class="studyReason">${html(q.explanation)}</div>`):'';
   const note=expanded?`<div class="tiny studySource">${esc(S[q.source].title)} · ${esc(q.number)}${q.refs&&ref(q.refs)?'<br>'+esc(ref(q.refs)):''}</div>`:'';
   const topic=`<span>${esc(q.category)} · ${type(q)} · ${esc(S[q.source].year)}</span>`;
   return `<article class="panel studyCard" id="card-${id}" data-n="${i}">
@@ -308,7 +315,7 @@ function studyCard(q,i){
     <div class="studyMarks">
       <button data-a="studyKnown" data-v="${id}" aria-pressed="${tag==='known'}"><span>✓</span>已掌握</button>
       <button data-a="studyFocusMark" data-v="${id}" aria-pressed="${tag==='focus'}"><span>⚑</span>重点记忆</button>
-      ${mode==='quick'?btn(expanded?'收起':q.options.length?'解析':'出处','studyReveal',id,'text'):''}
+      ${mode==='quick'?btn(expanded?'收起':q.noScore?'出处':q.options.length?'解析':'出处','studyReveal',id,'text'):''}
     </div></article>`;
 }
 function studyPosition(i){
@@ -380,7 +387,7 @@ function studyFilter(){
     ${f.ids.length?`<label class="subsetCheck"><input type="checkbox" id="keepSubset" checked>限定在${esc(f.label)}（${f.ids.length} 题）</label>`:''}
     <label>专项${select('studyCat',[['','全部专项'],...cats],f.cat,'专项')}</label>
     <label>资料年份${select('studyYear',[['','全部年份'],...studyYears],f.year,'资料年份')}</label>
-    <label>题目来源${select('studyKind',[['','全部来源'],...studyKinds],f.kind,'题目来源')}</label>
+    <label>题目来源${select('studyKind',[['','全部来源'],...studyKinds.filter(k=>k!=='模拟卷'||f.ids.some(id=>I[id]?.kind===k))],f.kind,'题目来源')}</label>
     <label>复习状态${select('studyFlag',opts,f.flag,'复习状态')}</label>
     </div><p class="tiny">年份按资料标注。背题不计入答题正确率。</p>
     <div class="actions">${btn('清除筛选','studyReset')+btn('查看 '+deck.rows.length+' 题','studyApply','','btn primary')}</div>`);
@@ -410,6 +417,12 @@ function refreshStudyCard(id){
 }
 function studyAction(a,v){
   switch(a){
+    case 'studySet':{
+      const set=sets.find(p=>p.source===v);
+      if(study.scope.label===set.title&&study.scope.ids.length===set.items.length&&study.scope.flag==='all'&&!study.scope.cat&&!study.scope.kind&&!study.scope.year)showStudy();
+      else showStudy(set.items,set.title);
+      return;
+    }
     case 'studyAdded':showStudy(Q.filter(q=>q.recheck),'本次补录');return;
     case 'studyOpen':showStudy();return;
     case 'studyList':showStudy(rows,'当前题目列表');return;
@@ -448,14 +461,15 @@ function studyAction(a,v){
 
 function nav(){const cur=page==='study'?'home':page=='work'?origin:page;$('#nav').innerHTML=Object.entries(pages).map(([k,n])=>btn(n,'go',k,k==cur?'active':'')).join('')}
 function go(p,top=true){if(page==='study')leaveStudy();if(dlg.open)dlg.close();page=p;nav();main.innerHTML=({home,study:studyView,sources,guide,exam,mine:collection,records,backup,work:work,finish:finish,library,archive}[page]||home)();if(top)scrollTo(0,0);if($('#results'))showList();pictures();if(page==='study')afterStudyRender();tick()}
-function resumeBlock(){let r=db.run;if(!r||!r.ids.length)return '';return `<div class="panel row"><div><b>${r.exam?'模拟考试进行中':'上次练习'} · ${esc(r.name)}</b><div class="tiny">已答 ${Object.keys(r.picks).length} / ${r.ids.length} ${r.exam?'<span class="time"></span>':''}</div></div>${btn('继续作答','resume','','btn primary small')}</div>`}
+function resumeBlock(){let r=db.run;if(!r||!r.ids.length)return '';return `<div class="panel row"><div><b>${r.exam?'模拟考试进行中':'上次练习'} · ${esc(r.name)}</b><div class="tiny">已答 ${Object.keys(r.picks).length} / ${r.ids.length} ${r.until?'<span class="time"></span>':''}</div></div>${btn('继续作答','resume','','btn primary small')}</div>`}
 function home(){
-let count=seen().length,bad=Q.filter(wrong).length,totals=summarize(historyRows.values());
+let count=seen().length,bad=allItems.filter(wrong).length,totals=summarize(historyRows.values());
 let lines=Array.from({length:21},(_,i)=>`<path d="M-40 ${255+i*5} C120 ${205-i*1.7} 120 ${270-i*2} 267 ${153+i*4} S455 ${194-i*5} 610 ${49+i*4} S760 85 810 60" />`).join('');
 return `<div class="hero"><svg viewBox="0 0 750 270" preserveAspectRatio="xMaxYMax slice" fill="none" stroke="#b4d6be" stroke-opacity=".45" stroke-width="1.1">${lines}</svg><div class="eyebrow">2026　/　个人备考</div><h1>财务管理岗笔试练习</h1><p>${Q.length} 道练习　·　含 ${Q.filter(q=>q.kind==='公开题').length} 道公开资料题</p><div class="actions">${btn('快速背题','studyOpen','','btn gold')+btn('今日 20 题','daily','','btn ghost')}${btn('全部题目','library','','btn ghost')}</div></div>
 ${resumeBlock()}
+${sets.length?`<div class="row panel" style="margin:12px 0"><div><strong>完整模拟卷 · ${sets.length} 套</strong><div class="tiny">按原顺序作答，交卷后看解析</div></div>${btn('选试卷','go','exam','btn primary small')}</div>`:''}
 <div class="row panel" style="margin:12px 0"><div><strong>本次补录 · ${Q.filter(q=>q.recheck).length} 题</strong><div class="tiny">已练 ${Q.filter(q=>q.recheck&&practiced(q)).length} 题</div></div><div class="actions">${btn('背新题','studyAdded','','btn small')+btn('练新题','added','','btn primary small')}</div></div>
-<div class="strip">${[[count,'已练题目','library','done'],[totals.pct,'累计正确率','records',''],[bad,'待订正','mine','wrong'],[Q.filter(starred).length,'已收藏','mine','star']].map(([a,b,c,d])=>btnStat(a,b,c,d)).join('')}</div>
+<div class="strip">${[[count,'已练题目','library','done'],[totals.pct,'累计正确率','records',''],[bad,'待订正','mine','wrong'],[allItems.filter(starred).length,'已收藏','mine','star']].map(([a,b,c,d])=>btnStat(a,b,c,d)).join('')}</div>
 <div class="historylink"><span class="tiny">累计答对 ${totals.ok} 次 · 答错 ${totals.bad} 次</span>${btn('查看答题记录','records','','text')}</div>
 ${title('专项练习',btn('随机刷题','random','','text'))}<div class="grid">${cats.map(c=>{let a=Q.filter(q=>q.category===c),n=a.filter(practiced).length;return `<button class="tile" data-a="category" data-v="${c}"><div class="row"><h3>${c}</h3></div>${bar(n,a.length)}<small>已练 ${n} / ${a.length}</small></button>`}).join('')}</div>
 ${title('按来源练习',btn('查看历年资料','go','sources','text'))}<div class="panel" style="margin-top:0">${['公开题','改编','原创','延伸'].map((k,i)=>`<button class="row item" data-a="kind" data-v="${k}">${meta(k,i?'alt':'')}　${['按公开页题干整理，部分答案另行核对','按资料考点改写场景或数据','依据官网及财务准则独立命题','根据资料题材另拟的通用能力练习'][i]}　<b>${Q.filter(q=>q.kind===k).length} 题</b></button>`).join('')}</div><p class="notice">公开题来自预览页，部分解析有补充。原页答案仅供参考。尚无证据证实这些题目出自总部内聘试卷。原资料年份与实际考试年份可能不同。${persistent?'记录保存在当前浏览器，清理缓存或更换设备前请先备份。':'当前浏览器不能持久保存，请在退出前导出记录。'}</p>`}
@@ -466,8 +480,8 @@ return `<h1>历年题库</h1><p class="sub">按资料发布年份或标题归类
 if(filters.year&&filters.year!='全部'&&filters.year!=t)return '';
 let list=Object.values(S).filter(s=>{if(s.id.startsWith('da')||['finbao','finhui','finda'].includes(s.id))return t=='财务专项';if(s.id.startsWith('fin')||s.id=='sd')return t=='命题依据';return s.year===t});
 return title(t+(typeof t=='number'?' 年':''),meta(list.length+' 份'))+list.map(s=>{
-let a=bySrc(s.id),n=a.filter(q=>q.kind=='公开题').length,raw=D.raw[s.id],pic=D.pics[s.id],pdf=D.pdfs[s.id];
-return `<article class="panel"><div class="meta">${meta(s.year+' 年')}${n+' 道公开题'} · ${a.length-n} 道配套练习</div><h3 class="sourceTitle" style="margin-top:7px">${esc(s.title)}</h3><p class="sub">${esc(s.note)}</p><div class="actions btnrow">${n?btn('练公开题','original',s.id,'btn small primary'):''}${a.length?btn('背题','studySource',s.id,'btn small')+btn('题目列表','source',s.id,'btn small'):''}${raw||pic?btn(pic?'查看 '+pic.length+' 页原图':'查看文字摘录','archive',s.id,'btn small'):''}${pdf?btn('查看 PDF','pdf',s.id,'btn small'):''}</div></article>`}).join('')}).join('')}</div>`}
+let set=sets.find(p=>p.source===s.id),a=bySrc(s.id),n=a.filter(q=>q.kind=='公开题').length,raw=D.raw[s.id],pic=D.pics[s.id],pdf=D.pdfs[s.id];
+return `<article class="panel"><div class="meta">${meta(s.year+' 年')}${set?set.items.length+' 题完整模拟卷 · ':''}${a.length?n+' 道公开题 · '+(a.length-n)+' 道配套练习':''}</div><h3 class="sourceTitle" style="margin-top:7px">${esc(s.title)}</h3><p class="sub">${esc(s.note)}</p><div class="actions btnrow">${set?btn('完整模拟卷','go','exam','btn small primary')+btn('背整卷','studySet',s.id,'btn small'):''}${n?btn('练公开题','original',s.id,'btn small primary'):''}${a.length?btn('背题','studySource',s.id,'btn small')+btn('题目列表','source',s.id,'btn small'):''}${raw||pic?btn(pic?'查看 '+pic.length+' 页原图':'查看文字摘录','archive',s.id,'btn small'):''}${pdf?btn('查看 PDF','pdf',s.id,'btn small'):''}</div></article>`}).join('')}).join('')}</div>`}
 async function readText(k){
   const target=$('#rawText');if(!target)return;
   target.textContent='正在加载原文…';
@@ -480,15 +494,35 @@ function ref(u){return (u||'').split(',').map(t=>/^\d+$/.test(t)?'募集说明�
 
 
 let rows=[],sourceScroll=0,oldPage='home',listPos=0;
-function filterUI(){return `<div class="filters"><input id="search" type="search" value="${esc(filters.query)}" placeholder="搜题干、知识点或选项" aria-label="搜索">${select('cat',[['','所有专项'],...cats],filters.cat,'专项')}${select('kind',[['','全部来源'],'公开题','改编','原创','延伸'],filters.kind,'来源类型')}${select('type',[['','所有题型'],'单选','多选','判断','主观'],filters.type,'题型')}${select('done',[['','全部进度'],['done','已练'],['new','未练']],filters.done,'进度')}</div><div id="results"></div>`}
+function filterUI(){return `<div class="filters"><input id="search" type="search" value="${esc(filters.query)}" placeholder="搜题干、知识点或选项" aria-label="搜索">${select('cat',[['','所有专项'],...cats],filters.cat,'专项')}${select('kind',[['','全部来源'],'公开题','改编','原创','延伸',...(page==='mine'?['模拟卷']:[])],filters.kind,'来源类型')}${select('type',[['','所有题型'],'单选','多选','判断','主观'],filters.type,'题型')}${select('done',[['','全部进度'],['done','已练'],['new','未练']],filters.done,'进度')}</div><div id="results"></div>`}
 function library(){return `${source?btn('返回历年题库','backsrc','','text'):''}<h1>${source?esc(S[source].title):(filters.added?'本次补录':filters.cat||'全部题目')}</h1>${source?'<p class="sub">'+esc(S[source].note)+'</p>':''}${filterUI()}`}
 function collection(){return `<h1>错题与收藏</h1><div class="tabs">${[['wrong','错题本'],['star','我的收藏'],['done','练习历史']].map(([k,t])=>btn(t,'mine',k,k==mine?'on':'')).join('')}</div><p class="tiny">错题重新答对后自动移出错题本，收藏会保留。主观题按自评记录。</p>${filterUI()}`}
 function showList(){
-let a=page=='mine'?Q.filter(mine=='star'?starred:mine=='wrong'?wrong:practiced).sort((a,b)=>(db.marks[b.id]?.date||0)-(db.marks[a.id]?.date||0)):source?bySrc(source):Q;
+let a=page=='mine'?allItems.filter(mine=='star'?starred:mine=='wrong'?wrong:practiced).sort((a,b)=>(db.marks[b.id]?.date||0)-(db.marks[a.id]?.date||0)):source?bySrc(source):Q;
 rows=a.filter(q=>(!filters.added||q.recheck)&&(!filters.cat||q.category==filters.cat)&&(!filters.kind||q.kind==filters.kind)&&(!filters.type||type(q)==filters.type)&&(!filters.done||practiced(q)==(filters.done=='done'))&&(!filters.query||[q.stem,q.topic,...q.options,S[q.source].title].join(' ').toLowerCase().includes(filters.query.trim().toLowerCase())));
 $('#results').innerHTML=`<div class="row"><strong>${rows.length} 道题</strong><div class="actions">${btn('背题','studyList','','btn small',!rows.length)+btn('顺序练习','begin','seq','btn primary small',!rows.length)}${btn('随机练习','begin','shuffle','btn small',!rows.length)}</div></div><div class="panel">${rows.length?rows.slice(0,limit).map((q,i)=>`<button class="item" data-a="at" data-v="${i}"><div class="meta">${meta(q.category)}${meta(q.kind,q.kind=='公开题'?'':'alt')} ${type(q)} · ${S[q.source].year} ${starred(q)?'★':''} ${wrong(q)?meta('待订正','bad'):practiced(q)?'已练':''}</div><span class="excerpt">${esc(q.pic?S[q.source].title+' · '+q.stem:q.stem)}</span></button>`).join(''):'<p class="sub">当前没有符合条件的题目。</p>'}${rows.length>limit?btn('继续显示 30 道','more','','text'):''}</div>`}
 function list(fields={},src='',mode=''){source=src;filters={year:filters.year,...fields};mine=mode;limit=30;go(mode?'mine':'library')}
-function exam(){return `<h1>模拟考试</h1><p class="sub">自主组卷，满分 100 分。每道客观题等分，多选需完全选对。主观题单独自评，成绩不计入客观分。</p>${resumeBlock()}
+function papers(){
+  if(!sets.length)return '';
+  return `<h1>完整模拟卷</h1><p class="sub">第三方资料，按原题序作答。交卷后查看答案和解析，主观题自评，争议题不计分。</p>
+  ${sets.map(p=>{
+    const completed=db.past.filter(r=>r.paper===p.source);
+    const active=db.run?.paper===p.source;
+    const excluded=p.items.filter(q=>q.noScore).length;
+    const details=Object.entries(p.parts).map(([name,n])=>name+' '+n).join(' · ');
+    return `<article class="panel paper"><div class="row"><h3>${esc(p.title)}</h3>${meta(p.items.length+' 题')}</div>
+      <p class="sub">${esc(details)}</p>
+      <p class="tiny">${esc(p.note)}</p>
+      <details><summary class="text">原卷信息与计分</summary><p class="tiny">${esc(S[p.source].title)}（${p.pages} 页）</p>
+      <p class="tiny">${p.items.filter(q=>q.options.length&&!q.noScore).length} 道客观题等分折算为 100 分，多选需全部选对。${excluded?excluded+' 道争议题保留原位，不影响成绩。':''}</p></details>
+      ${completed.length?`<p class="tiny">已交卷 ${completed.length} 次 · 上次 ${completed[0].grade} 分　${btn('查看上次答卷','past',db.past.indexOf(completed[0]),'text')}</p>`:''}
+      <div class="row btnrow">${active?'<span class="tiny">已答 '+Object.keys(db.run.picks).length+' / '+p.items.length+'</span>':select('limit-'+p.source,[[0,'不限时'],...[30,45,60,90,120,150].map(t=>[t,t+' 分钟'])],0,p.title+' 时长')}
+      <div class="actions">${btn('背整卷','studySet',p.source,'btn small')}${active?btn('继续作答','resume','','btn primary small'):btn('开始作答','startSet',p.source,'btn primary small')}</div></div>
+    </article>`;
+  }).join('')}`;
+}
+function exam(){return `${resumeBlock()}${papers()}
+<p class="sub">自主组卷满分 100 分，按客观题等分。主观题单独自评。</p>
 <div class="panel"><h2>组卷设置</h2><div class="examfields">
 <label>出题范围${select('scope',[['mix','总部财务综合卷'],['all','全部专项随机'],...cats.filter(c=>c!='主观题')])}</label><label>题目来源${select('what',[['','全部题目'],'公开题','改编','原创','延伸'])}</label>
 <label>客观题数量${select('size',[10,20,30,50,80,100],30)}</label><label>答题时间${select('minutes',[10,20,30,45,60,90,120].map(n=>[n,n+' 分钟']),45)}</label><label>另加主观题${select('written',[[0,'不加'],[1,'1 道'],[2,'2 道'],[3,'3 道']],1)}</label></div><div id="estimate" class="hint"></div>${btn('开始计时','startExam','','btn primary')}</div>
@@ -499,20 +533,20 @@ function startExam(){let [a,b]=pool(),n=+$('#size').value,minutes=+$('#minutes')
 function balanced(a,n){
 let left=shuffle(a),r=[],weights=['财务专业','集团知识','财务专业','言语理解','判断推理','集团知识','资料分析','财务专业','公共基础','数量关系'];
 for(let i=0;i<n&&left.length;i++){let j=left.findIndex(q=>q.category==weights[i%10]);r.push(left.splice(j<0?0:j,1)[0])}return r}
-function start(a,name,pos=0,minutes=0){if(!a.length)return msg('没有符合条件的题目');if(page==='finish'){origin='home';listPos=0}
-if(db.run&&db.run.exam){if(!confirm('有一场正在计时的考试。现在交卷并开始新的练习？'))return;submit(db.run,true)}
+function start(a,name,pos=0,minutes=0,paper=null){if(!a.length)return msg('没有符合条件的题目');if(page==='finish'){origin='home';listPos=0}
+if(db.run&&db.run.exam){if(!confirm('还有一场考试未交卷。现在交卷并开始新的练习？'))return;submit(db.run,true)}
 if(db.run&&!db.run.exam&&Object.keys(db.run.picks).length<db.run.ids.length&&Object.keys(db.run.picks).length&&!confirm('开始新练习会替换上次练习的答题卡，已答记录、错题和收藏保留。继续吗？'))return;
-if(page!=='finish'){origin=page;listPos=scrollY}session=db.run={uid:notebook.freshId(),ids:a.map(x=>x.id),name,pos,exam:!!minutes,until:minutes?Date.now()+minutes*60000:0,picks:{},draft:{},self:{},started:Date.now()};save();go('work')}
-function stats(r){let a=r.ids.map(t=>I[t]),obj=a.filter(q=>q.options.length),good=obj.filter(q=>score(r.picks[q.id],q)).length,total=obj.length,answered=Object.keys(r.picks).length;
-return {good,total,answered,grade:total?Math.round(good*1000/total)/10:0,miss:obj.filter(q=>!score(r.picks[q.id],q)),sub:a.length-total}}
+if(page!=='finish'){origin=page;listPos=scrollY}session=db.run={uid:notebook.freshId(),ids:a.map(x=>x.id),name,pos,paper,exam:!!minutes||!!paper,until:minutes?Date.now()+minutes*60000:0,picks:{},draft:{},self:{},started:Date.now()};save();go('work')}
+function stats(r){let a=r.ids.map(t=>I[t]),obj=a.filter(q=>q.options.length&&!q.noScore),good=obj.filter(q=>score(r.picks[q.id],q)).length,total=obj.length,answered=Object.keys(r.picks).length;
+return {good,total,answered,grade:total?Math.round(good*1000/total)/10:0,miss:obj.filter(q=>!score(r.picks[q.id],q)),sub:a.filter(q=>!q.options.length).length,disputed:a.filter(q=>q.noScore).length}}
 function submit(r,quiet=false){if(!r||r.ended)return;let st=stats(r);r.ended=Date.now();r.grade=st.grade;r.good=st.good;r.total=st.total;
 if(r.exam){for(let id of r.ids){let q=I[id];if(q.options.length||r.picks[id])saveMark(id,q.options.length?!!score(r.picks[id],q):null,r.picks[id]||[],r,!r.picks[id])}r.updated=r.ended;changedPapers.set(r.uid,r);db.past=[r,...db.past]}
 db.run=null;session=r;save();if(!quiet)go('finish')}
-function tick(){if(page=='exam')estimate();if(!db.run?.exam)return;let sec=Math.ceil((db.run.until-Date.now())/1000);
+function tick(){if(page=='exam')estimate();if(!db.run?.exam||!db.run.until)return;let sec=Math.ceil((db.run.until-Date.now())/1000);
 if(sec<=0){submit(db.run);msg('时间到，已自动交卷');return}
 document.querySelectorAll('.time').forEach(e=>e.textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'))}
 function jump(r){return `<div class="jump">${r.ids.map((id,i)=>{let q=I[id],v=r.picks[id],key=r.exam&&!r.ended;
-return btn(i+1,'jump',i,((key?v?'right':'':q.options.length?(v?score(v,q)?'right':'miss':r.ended&&r.exam?'miss':''):r.self[id]===false?'miss':v?'right':'')+(i==r.pos?' here':''))) }).join('')}</div>`}
+return btn(i+1,'jump',i,((key?v?'right':'':q.noScore?'neutral':q.options.length?(v?score(v,q)?'right':'miss':r.ended&&r.exam?'miss':''):r.self[id]===false?'miss':v?'right':'')+(i==r.pos?' here':''))) }).join('')}</div>`}
 function clip(q,clips){
   const pages=clips.map(([p,top,bottom,left=0,right=1000])=>{
     const width=right-left;
@@ -533,11 +567,16 @@ document.addEventListener('click',e=>{
   scan.scrollLeft=0;
   if(scan.getBoundingClientRect().top<80)scan.scrollIntoView({block:'start'});
 });
+function analysisImage(q){
+  if(q.noScore)return '<p class="prose">'+esc(q.explanation)+'</p>';
+  if(q.correction)return '<p class="prose">'+esc(q.explanation)+'</p><details><summary>查看有误的原卷解析</summary>'+clip(q,q.analysisPic)+'</details>';
+  return clip(q,q.analysisPic);
+}
 function work(){
-let r=session,id=r.ids[r.pos],q=I[id],done=r.ended,testing=r.exam&&!done,locked=!!done||(!testing&&r.picks[id]!==undefined),v=r.picks[id]??r.draft[id]??(q.options.length?[]:''),correct=!!score(r.picks[id],q),multi=q.answer.length>1,answered=Object.keys(r.picks).length;
-let opts=q.options.map((o,i)=>{let picked=v.includes(i),a=q.answer.includes(i);return `<button data-a="pick" data-v="${i}" aria-pressed="${picked}" class="option ${multi?'multi':''} ${q.pic?'gridopt':''} ${locked?(a?'good':picked?'err':''):picked?'selected':''}" ${locked?'disabled':''}><i>${ABC[i]}</i>${q.pic?'':esc(o)}${locked&&(a||picked)&&!q.pic?'<b>'+(a?'正确':'误选')+'</b>':''}</button>`}).join('');
-let subj=!q.options.length,explain=locked?`<div class="result ${!subj&&!correct?'bad':''}"><b>${subj?'参考作答':(correct?'回答正确':v.length?'回答错误':'未答')+'　参考答案 '+q.answer.map(i=>ABC[i]).join('')+(correct?'':'　所选 '+(v.map(i=>ABC[i]).join('')||'无'))}</b>${q.pic?clip(q,q.analysisPic):'<p class="prose">'+esc(q.explanation)+'</p>'}${q.refs?'<p class="tiny">'+esc(ref(q.refs))+'</p>':''}${subj?`<div class="actions btnrow">${btn('已掌握','self','ok','btn small '+(r.self[id]===true?'primary':''))}${btn('加入错题','self','no','btn small '+(r.self[id]===false?'primary':''))}</div>`:''}</div>`:'';
-return `<div class="quiz"><div class="qtop"><div class="row">${r.reviewUid?btn('返回记录','backLog','','text'):btn(done?'成绩':'暂存退出','leave','','text')}<div class="actions">${r.reviewUid?'<span class="tiny">'+formatDate(r.ended)+'</span>':testing?'<span class="time"></span>':''}${r.reviewUid?'':btn((r.pos+1)+' / '+r.ids.length+' · 答题卡','jumpList','','btn small')}${done?'':btn(testing?'交卷':'结束练习','submit','','btn small')}</div></div>${bar(answered,r.ids.length)}</div>
+let r=session,id=r.ids[r.pos],q=I[id],done=r.ended,testing=r.exam&&!done,locked=!!done||(!testing&&r.picks[id]!==undefined),v=r.picks[id]??r.draft[id]??(q.options.length?[]:''),correct=!!score(r.picks[id],q),multi=q.multiple||q.answer.length>1,answered=Object.keys(r.picks).length;
+let opts=q.options.map((o,i)=>{let picked=v.includes(i),a=q.answer.includes(i);return `<button data-a="pick" data-v="${i}" aria-pressed="${picked}" class="option ${multi?'multi':''} ${q.pic?'gridopt':''} ${locked&&!q.noScore?(a?'good':picked?'err':''):picked?'selected':''}" ${locked?'disabled':''}><i>${ABC[i]}</i>${q.pic?'':esc(o)}${locked&&!q.noScore&&(a||picked)&&!q.pic?'<b>'+(a?'正确':'误选')+'</b>':''}</button>`}).join('');
+let subj=!q.options.length,explain=locked?`<div class="result ${!subj&&!correct&&!q.noScore?'bad':''}"><b>${subj?'参考作答':q.noScore?'争议题 · 不计分　所选 '+letters(v):(correct?'回答正确':v.length?'回答错误':'未答')+'　参考答案 '+q.answer.map(i=>ABC[i]).join('')+(correct?'':'　所选 '+(v.map(i=>ABC[i]).join('')||'无'))}</b>${q.pic?analysisImage(q):'<p class="prose">'+esc(q.explanation)+'</p>'}${q.refs?'<p class="tiny">'+esc(ref(q.refs))+'</p>':''}${subj?`<div class="actions btnrow">${btn('已掌握','self','ok','btn small '+(r.self[id]===true?'primary':''))}${btn('加入错题','self','no','btn small '+(r.self[id]===false?'primary':''))}</div>`:''}</div>`:'';
+return `<div class="quiz"><div class="qtop"><div class="row">${r.reviewUid?btn('返回记录','backLog','','text'):btn(done?'成绩':'暂存退出','leave','','text')}<div class="actions">${r.reviewUid?'<span class="tiny">'+formatDate(r.ended)+'</span>':testing&&r.until?'<span class="time"></span>':''}${r.reviewUid?'':btn((r.pos+1)+' / '+r.ids.length+' · 答题卡','jumpList','','btn small')}${done?'':btn(testing?'交卷':'结束练习','submit','','btn small')}</div></div>${bar(answered,r.ids.length)}</div>
 <div class="panel question"><div class="row"><div class="meta">${meta(type(q)+'题')}${meta(q.category)}${meta(q.kind,'alt')}${esc(q.topic||'')}</div>${btn(starred(q)?'★':'☆','star',id,'fav')}</div>
 <p class="tiny" style="margin-top:12px">${esc(S[q.source].title)}　·　${q.kind=='延伸'?'参考题号 ':''}${esc(q.number)}</p>${q.repair?'<p class="tiny">'+esc(q.repair)+'</p>':''}
 ${q.pic?'<p class="tiny">按下方原图选择答案。可放大后横向滑动。</p>'+clip(q,q.pic):'<div class="stem">'+esc(q.stem)+'</div>'}
@@ -545,7 +584,7 @@ ${subj?`<textarea id="writtenAnswer" maxlength="6000" ${locked?'readonly':''} pl
 ${explain}${locked&&lastSeen.has(id)?'<div class="btnrow">'+btn('本题作答记录','pastAnswers',id,'text')+'</div>':''}<div class="bottom">${r.reviewUid?btn('返回记录','backLog')+btn('重做这道题','redoOne',id,'btn primary'):`${btn('上一题','prev','','btn',r.pos===0)}
 ${!locked&&!testing?btn(subj?'查看参考作答':'确认答案','confirm','','btn primary',!subj&&!v.length):''}
 ${r.pos===r.ids.length-1?btn(done?'查看成绩':testing?'提交试卷':'查看小结',done?'finish':'submit','','btn '+(locked||testing?'primary':'')):btn(!locked&&!testing?'跳过':'下一题','next','','btn '+(locked||testing?'primary':''))}`}</div></div></div>`}
-function finish(){let r=session,st=stats(r),attempted=st.total-st.miss.filter(q=>!r.picks[q.id]).length,mistakes=st.miss.filter(q=>r.exam||r.picks[q.id]);return `<div class="quiz"><h1>${r.exam?'考试成绩':'练习小结'}</h1><p class="sub">${esc(r.name)}</p><div class="strip">${[[r.exam?st.grade:pct(st.good,attempted),r.exam?'客观题成绩':'客观题正确率'],[st.good,'答对'],[r.ids.length-st.answered,'未答'],[st.sub,'主观题']].map(([v,k])=>btnStat(v,k,'jumpList','')).join('')}</div><div class="actions">${btn('逐题查看','jump',0,'btn primary')}${mistakes.length?btn('重练错题 '+mistakes.length,'retry'):''}${btn('回到练习','home')}</div><div class="panel"><h2>答题卡</h2><p class="sub">点击题号查看解析。${r.exam?'未答客观题按错题计入。':''}主观题请自行对照参考答案。</p>${jump(r)}</div></div>`}
+function finish(){let r=session,st=stats(r),attempted=st.total-st.miss.filter(q=>!r.picks[q.id]).length,mistakes=st.miss.filter(q=>r.exam||r.picks[q.id]);return `<div class="quiz"><h1>${r.exam?'考试成绩':'练习小结'}</h1><p class="sub">${esc(r.name)}</p><div class="strip">${[[r.exam?st.grade:pct(st.good,attempted),r.exam?'客观题成绩':'客观题正确率'],[st.good,'答对'],[r.ids.length-st.answered,'未答'],[st.sub,'主观题']].map(([v,k])=>btnStat(v,k,'jumpList','')).join('')}</div><div class="actions">${btn('逐题查看','jump',0,'btn primary')}${mistakes.length?btn('重练错题 '+mistakes.length,'retry'):''}${btn('回到练习','home')}</div><div class="panel"><h2>答题卡</h2><p class="sub">点击题号查看解析。${r.exam?'未答的计分题按错题计入。':''}${st.sub?'主观题请自行对照参考答案。':''}${st.disputed?st.disputed+' 道争议题不计分，标为灰色。':''}</p>${jump(r)}</div></div>`}
 
 
 function download(file,url){let a=document.createElement('a');a.href=url;a.download=file;document.body.append(a);a.click();a.remove()}
@@ -590,7 +629,7 @@ async function localPDF(k){
 }
 function write(v){let r=session,id=r.ids[r.pos],dest=r.exam?r.picks:r.draft;if(!v.length)delete dest[id];else dest[id]=v;save()}
 function doSubmit(){let r=session;let remaining=r.ids.length-Object.keys(r.picks).length;
-modal(r.exam?'交卷确认':'结束本轮练习',`<p class="sub">${remaining?'有 '+remaining+' 道题尚未作答。':'所有题目均已作答。'}${r.exam?'未答的客观题按错误计算。':'已提交的答案会保留。'}</p><div class="actions">${btn('继续答题','close')}${btn(r.exam?'确认交卷':'查看小结','final','','btn primary')}</div>`)}
+modal(r.exam?'交卷确认':'结束本轮练习',`<p class="sub">${remaining?'有 '+remaining+' 道题尚未作答。':'所有题目均已作答。'}${r.exam?'未答的计分题按错误计算。':'已提交的答案会保留。'}</p><div class="actions">${btn('继续答题','close')}${btn(r.exam?'确认交卷':'查看小结','final','','btn primary')}</div>`)}
 function action(a,v){
 if(a.startsWith('study'))return studyAction(a,v);
 let r=session,id=r?.ids[r.pos],q=I[id];
@@ -628,12 +667,16 @@ case 'at':start(rows,filters.cat||S[source]?.title||'选题练习',+v);break;
 case 'more':limit+=30;showList();break;
 case 'resume':origin=page;listPos=scrollY;session=db.run;go('work');break;
 case 'leave':if(r.ended)go('finish');else{go(origin);scrollTo(0,listPos)}break;
+case 'startSet':{
+ const p=sets.find(x=>x.source===v);
+ start(p.items,p.title,0,Number($('#limit-'+v).value),v);break;
+}
 case 'startExam':startExam();break;
 case 'past':session=db.past[+v];origin='exam';go('finish');break;
 case 'retry':start(stats(r).miss.filter(q=>r.exam||r.picks[q.id]),'错题重练');break;
 case 'close':dlg.close();break;
 case 'star':{if(db.stars[v])delete db.stars[v];else db.stars[v]=true;save();$('.fav').textContent=starred(I[v])?'★':'☆';msg(starred(I[v])?'已收藏':'已取消收藏');break}
-case 'pick':{if(r.ended||(!r.exam&&r.picks[id]))return;let prev=(r.exam?r.picks:r.draft)[id]||[],n=+v;write(q.answer.length==1?[n]:(prev.includes(n)?prev.filter(x=>x!==n):[...prev,n].sort()));go('work',false);break}
+case 'pick':{if(r.ended||(!r.exam&&r.picks[id]))return;let prev=(r.exam?r.picks:r.draft)[id]||[],n=+v;write(!q.multiple&&q.answer.length==1?[n]:(prev.includes(n)?prev.filter(x=>x!==n):[...prev,n].sort()));go('work',false);break}
 case 'confirm':{if(r.exam||r.ended)return;let val=r.draft[id]??'';if(q.options.length&&!val.length)return;r.picks[id]=val;saveMark(id,q.options.length?score(val,q):null,val);save();go('work',false);if($('.result').getBoundingClientRect().top>innerHeight-130)$('.result').scrollIntoView({block:'start'});break}
 case 'self':r.self[id]=v=='ok';saveMark(id,v=='ok',r.picks[id]||'');
 if(r.reviewUid){
@@ -645,7 +688,7 @@ save();go('work',false);msg(v=='ok'?'已记录掌握':'已加入错题');break;
 case 'submit':doSubmit();break;
 case 'final':submit(r);break;
 case 'finish':go('finish');break;
-case 'jumpList':modal('答题卡',`<p class="sub">${r.exam&&!r.ended?'绿色为已作答':'绿色为已答对或自评题，橙色为错题'}，点题号跳转。</p>${jump(r)}`);break;
+case 'jumpList':modal('答题卡',`<p class="sub">${r.exam&&!r.ended?'绿色为已作答':'绿色为已答对或自评题，橙色为错题，灰色为争议题'}，点题号跳转。</p>${jump(r)}`);break;
 case 'next':case 'prev':case 'jump':r.pos=a=='next'?r.pos+1:a=='prev'?r.pos-1:+v;save();go('work');break;
 case 'export':exportBackup();break;
 case 'import':$('#import').click();break;
