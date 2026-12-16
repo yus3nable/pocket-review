@@ -1,7 +1,7 @@
 'use strict';
 // Only the encrypted exercise files and app shell are cacheable. Sync and login are network-only.
-const cacheName='pocket-review-shell-v8';
-const shell=['./','storage.js','practice.js?v=8','cloud.js?v=1'];
+const cacheName='pocket-review-shell-v9';
+const shell=['./','storage.js','practice.js?v=9','cloud.js?v=1'];
 self.addEventListener('install',event=>{
   event.waitUntil((async()=>{
     const cache=await caches.open(cacheName);

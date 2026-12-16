@@ -433,17 +433,22 @@ function readingBlock(q){
   if(!q.reading)return '';
   return `<section class="readingBlock"><div class="row"><strong>阅读材料 · 摘要</strong><a class="text" href="${esc(q.readingUrl)}" target="_blank" rel="noopener noreferrer">查看原文 ↗</a></div>${q.reading.split('\n\n').map(line=>'<p>'+esc(line)+'</p>').join('')}</section>`;
 }
+// Only a reviewed full-width space separates blanks. Keep each phrase intact on narrow screens.
+function optionText(text){
+  if(!text.includes('　'))return '<span>'+html(text)+'</span>';
+  return '<span class="wordParts">'+text.split('　').map(part=>'<span>'+esc(part)+'</span>').join(' ')+'</span>';
+}
 function studyAnswers(q,visible){
   if(!q.options.length)return visible?`<div class="modelAnswer"><strong>参考作答</strong><div>${html(q.explanation)}</div></div>`:'';
   if(q.noScore){
-    const options=q.pic?'':'<div class="studyOptions">'+q.options.map((o,i)=>`<div class="studyChoice"><b>${ABC[i]}</b><span>${html(o)}</span></div>`).join('')+'</div>';
+    const options=q.pic?'':'<div class="studyOptions">'+q.options.map((o,i)=>`<div class="studyChoice"><b>${ABC[i]}</b>${optionText(o)}</div>`).join('')+'</div>';
     return options+(visible?`<div class="hint"><b>争议题 · 不计分</b><br>${html(q.explanation)}</div>`:'');
   }
   if(q.pic&&!q.tableOnly)return visible?`<div class="studyCorrect">参考答案　${letters(q.answer)}</div>`:'';
   const ids=study.mode==='quick'?q.answer:q.options.map((_,i)=>i);
   return `<div class="studyOptions">${ids.map(i=>{
     const correct=visible&&q.answer.includes(i);
-    return `<div class="studyChoice${correct?' studyCorrect':''}"><b>${ABC[i]}</b><span>${html(q.options[i])}</span>${correct&&study.mode!=='quick'?'<em aria-label="正确">✓</em>':''}</div>`
+    return `<div class="studyChoice${correct?' studyCorrect':''}"><b>${ABC[i]}</b>${optionText(q.options[i])}${correct&&study.mode!=='quick'?'<em aria-label="正确">✓</em>':''}</div>`
   }).join('')}</div>`;
 }
 function studyCard(q,i){
@@ -730,9 +735,16 @@ let rows=[],sourceScroll=0,oldPage='home',listPos=0;
 function filterUI(){return `<div class="filters"><input id="search" type="search" value="${esc(filters.query)}" placeholder="搜题干、知识点或选项" aria-label="搜索">${select('cat',[['','所有专项'],...cats],filters.cat,'专项')}${select('kind',[['','全部来源'],'公开题','改编','原创','延伸',...(page==='mine'?['模拟卷']:[])],filters.kind,'来源类型')}${select('type',[['','所有题型'],'单选','多选','判断','主观'],filters.type,'题型')}${select('done',[['','全部进度'],['done','已练'],['new','未练']],filters.done,'进度')}</div><div id="results"></div>`}
 function library(){return `${source?btn('返回历年题库','backsrc','','text'):''}<h1>${source?esc(S[source].title):(filters.added?'新题练习':filters.cat||'全部题目')}</h1>${filterUI()}`}
 function collection(){return `<h1>错题与收藏</h1><div class="tabs">${[['wrong','错题本'],['star','我的收藏'],['done','练习历史']].map(([k,t])=>btn(t,'mine',k,k==mine?'on':'')).join('')}</div><p class="tiny">错题重新答对后自动移出错题本，收藏会保留。主观题按自评记录。</p>${filterUI()}`}
+function matchesQuery(q,query){
+  const text=[q.stem,q.topic,...q.options,S[q.source].title].join(' ').toLowerCase();
+  if(text.includes(query))return true;
+  const compact=query.replace(/\s+/g,'');
+  return q.options.some(o=>o.includes('　')&&o.replaceAll('　','').includes(compact));
+}
 function showList(){
+const query=filters.query?.trim().toLowerCase();
 let a=page=='mine'?allItems.filter(mine=='star'?starred:mine=='wrong'?wrong:practiced).sort((a,b)=>(db.marks[b.id]?.date||0)-(db.marks[a.id]?.date||0)):source?bySrc(source):Q;
-rows=a.filter(q=>(!filters.added||q.recheck)&&(!filters.cat||q.category==filters.cat)&&(!filters.kind||q.kind==filters.kind)&&(!filters.type||type(q)==filters.type)&&(!filters.done||practiced(q)==(filters.done=='done'))&&(!filters.query||[q.stem,q.topic,...q.options,S[q.source].title].join(' ').toLowerCase().includes(filters.query.trim().toLowerCase())));
+rows=a.filter(q=>(!filters.added||q.recheck)&&(!filters.cat||q.category==filters.cat)&&(!filters.kind||q.kind==filters.kind)&&(!filters.type||type(q)==filters.type)&&(!filters.done||practiced(q)==(filters.done=='done'))&&(!query||matchesQuery(q,query)));
 $('#results').innerHTML=`<div class="row"><strong>${rows.length} 道题</strong><div class="actions">${btn('背题','studyList','','btn small',!rows.length)+btn('顺序练习','begin','seq','btn primary small',!rows.length)}${btn('随机练习','begin','shuffle','btn small',!rows.length)}</div></div><div class="panel">${rows.length?rows.slice(0,limit).map((q,i)=>`<button class="item" data-a="at" data-v="${i}"><div class="meta">${meta(q.category)}${meta(q.kind,q.kind=='公开题'?'':'alt')} ${type(q)} · ${S[q.source].year} ${starred(q)?'★':''} ${wrong(q)?meta('待订正','bad'):practiced(q)?'已练':''}</div><span class="excerpt">${esc(q.pic?S[q.source].title+' · '+q.stem:q.stem)}</span></button>`).join(''):'<p class="sub">当前没有符合条件的题目。</p>'}${rows.length>limit?btn('继续显示 30 道','more','','text'):''}</div>`}
 function list(fields={},src='',mode=''){source=src;filters={year:filters.year,...fields};mine=mode;limit=30;go(mode?'mine':'library')}
 function papers(){
@@ -837,7 +849,7 @@ function analysisImage(q){
 function work(){
 let r=session,id=r.ids[r.pos],q=I[id],done=r.ended,testing=r.exam&&!done,locked=!!done||(!testing&&r.picks[id]!==undefined),v=r.picks[id]??r.draft[id]??(q.options.length?[]:''),correct=!!score(r.picks[id],q),multi=q.multiple||q.answer.length>1,answered=Object.keys(r.picks).length;
 const imageOptions=q.pic&&!q.tableOnly;
-let opts=q.options.map((o,i)=>{let picked=v.includes(i),a=q.answer.includes(i);return `<button data-a="pick" data-v="${i}" aria-pressed="${picked}" class="option ${multi?'multi':''} ${imageOptions?'gridopt':''} ${locked&&!q.noScore?(a?'good':picked?'err':''):picked?'selected':''}" ${locked?'disabled':''}><i>${ABC[i]}</i>${imageOptions?'':esc(o)}${locked&&!q.noScore&&(a||picked)&&!imageOptions?'<b>'+(a?'正确':'误选')+'</b>':''}</button>`}).join('');
+let opts=q.options.map((o,i)=>{let picked=v.includes(i),a=q.answer.includes(i);return `<button data-a="pick" data-v="${i}" aria-pressed="${picked}" class="option ${multi?'multi':''} ${imageOptions?'gridopt':''} ${locked&&!q.noScore?(a?'good':picked?'err':''):picked?'selected':''}" ${locked?'disabled':''}><i>${ABC[i]}</i>${imageOptions?'':optionText(o)}${locked&&!q.noScore&&(a||picked)&&!imageOptions?'<b>'+(a?'正确':'误选')+'</b>':''}</button>`}).join('');
 let subj=!q.options.length,explain=locked?`<div class="result ${!subj&&!correct&&!q.noScore?'bad':''}"><b>${subj?'参考作答':q.noScore?'争议题 · 不计分　所选 '+letters(v):(correct?'回答正确':v.length?'回答错误':'未答')+'　参考答案 '+q.answer.map(i=>ABC[i]).join('')+(correct?'':'　所选 '+(v.map(i=>ABC[i]).join('')||'无'))}</b>${answerSource(q)}${q.pic?analysisImage(q):'<p class="prose">'+esc(q.explanation)+'</p>'}${q.refs?'<p class="tiny">'+esc(ref(q.refs))+'</p>':''}${subj?`<div class="actions btnrow">${btn('已掌握','self','ok','btn small '+(r.self[id]===true?'primary':''))}${btn('加入错题','self','no','btn small '+(r.self[id]===false?'primary':''))}</div>`:''}</div>`:'';
 return `<div class="quiz"><div class="qtop"><div class="row">${r.reviewUid?btn('返回记录','backLog','','text'):btn(done?'成绩':'暂存退出','leave','','text')}<div class="actions">${r.reviewUid?'<span class="tiny">'+formatDate(r.ended)+'</span>':testing&&r.until?'<span class="time"></span>':''}${r.reviewUid?'':btn((r.pos+1)+' / '+r.ids.length+' · 答题卡','jumpList','','btn small')}${done?'':btn(testing?'交卷':'结束练习','submit','','btn small')}</div></div>${bar(answered,r.ids.length)}</div>
 <div class="panel question"><div class="row"><div class="meta">${meta(type(q)+'题')}${meta(q.category)}${meta(q.kind,'alt')}${esc(q.topic||'')}</div>${btn(starred(q)?'★':'☆','star',id,'fav')}</div>
