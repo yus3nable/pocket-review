@@ -16,7 +16,13 @@ const moduleInfo={
 };
 const priorityCats=['言语理解','判断推理'];
 const aptitudeCats=[...priorityCats,'资料分析','公共基础','数量关系'];
-const cats=[...aptitudeCats,'集团知识','主观题','财务专业'];
+const coreCats=[...aptitudeCats,'集团知识','主观题'];
+const cats=[...coreCats,'其他主观题','财务专业'];
+const coreQuestions=Q.filter(q=>coreCats.includes(q.category));
+const writingGroups=[...new Set(Q.filter(q=>q.writing).map(q=>q.writing.group))];
+const groupName=group=>'主观题 · '+group;
+const moduleCats=[...coreCats,...writingGroups.map(groupName),'其他主观题','财务专业'];
+const inModule=(q,cat)=>q?.category===cat||!!q?.writing&&groupName(q.writing.group)===cat;
 const recommended=sets.filter(p=>aptitudeCats.every(c=>p.items.some(q=>q.category===c)));
 const pages={home:'练习',sources:'历年题库',guide:'知识手册',exam:'模拟考试',mine:'错题收藏'},ABC='ABCDEFGH';
 
@@ -326,7 +332,7 @@ function readStudy(value) {
   const oneOf=(x,choices,fallback)=>choices.includes(x)?x:fallback;
   const f=value.scope||{};
   s.mode=oneOf(value.mode,Object.keys(studyModes),'quick');
-  s.scope.cat=oneOf(f.cat,cats,'');
+  s.scope.cat=oneOf(f.cat,moduleCats,'');
   s.scope.year=oneOf(f.year,studyYears,'');
   s.scope.kind=oneOf(f.kind,studyKinds,'');
   s.scope.flag=oneOf(f.flag,Object.keys(studyFlags),'all');
@@ -334,9 +340,9 @@ function readStudy(value) {
     s.scope.ids=[...new Set(f.ids.filter(validId))];
     if(s.scope.ids.length)s.scope.label=String(f.label||'已选题目').slice(0,120);
   }
-  for(const cat of cats){
+  for(const cat of moduleCats){
     const m=value.positions?.[cat];
-    if(m&&validId(m.id)&&I[m.id].category===cat&&I[m.id].kind!=='模拟卷'&&Number.isSafeInteger(m.updated)){
+    if(m&&validId(m.id)&&inModule(I[m.id],cat)&&I[m.id].kind!=='模拟卷'&&Number.isSafeInteger(m.updated)){
       s.positions[cat]={id:m.id,updated:m.updated};
     }
   }
@@ -368,8 +374,8 @@ function matchesFlag(q,flag){
   return flag==='all'||studyTag(q)===flag;
 }
 function studyRows(f){
-  const base=f.ids.length?f.ids.map(id=>I[id]):studyOrder;
-  return base.filter(q=>(!f.cat||q.category===f.cat)&&(!f.year||String(S[q.source].year)===f.year)
+  const base=f.ids.length?f.ids.map(id=>I[id]):!f.cat&&f.flag==='all'&&!f.year&&!f.kind?studyOrder.filter(q=>coreCats.includes(q.category)):studyOrder;
+  return base.filter(q=>(!f.cat||inModule(q,f.cat))&&(!f.year||String(S[q.source].year)===f.year)
     &&(!f.kind||q.kind===f.kind)&&matchesFlag(q,f.flag));
 }
 const deck={rows:[],start:0,end:0,shown:new Set(),previous:'home',scroll:0};
@@ -381,7 +387,7 @@ function saveStudy(){
   clearTimeout(studyTimer);studyTimer=null;
   study.updated=Date.now();
   const f=study.scope;
-  if(fullModule(f)&&I[study.at]?.category===f.cat){
+  if(fullModule(f)&&inModule(I[study.at],f.cat)){
     study.positions[f.cat]={id:study.at,updated:study.updated};
   }
   save();
@@ -438,7 +444,24 @@ function optionText(text){
   if(!text.includes('　'))return '<span>'+html(text)+'</span>';
   return '<span class="wordParts">'+text.split('　').map(part=>'<span>'+esc(part)+'</span>').join(' ')+'</span>';
 }
+function writtenAnswer(q){
+  const w=q.writing;
+  const link=(name,url)=>`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)} ↗</a>`;
+  const alternate=w.alternate?link(w.alternate[0]+' · '+w.alternate[2],w.alternate[1]):'';
+  return `<div class="essayText">
+    <div class="answerPlan">${w.points.map(point=>'<span>'+esc(point)+'</span>').join('')}</div>
+    <b class="tiny">参考范文 · ${q.explanation.replace(/\s/g,'').length} 字</b>
+    ${q.explanation.split('\n').map(p=>'<p>'+esc(p)+'</p>').join('')}
+    <details><summary>题目出处与范文依据</summary>
+      ${esc(w.label)} · ${esc(q.number)}
+      ${link(S[q.source].title,w.url)}${alternate}
+      <div>本站撰写的参考范文，依据以下资料</div>
+      ${w.links.map(k=>link(...D.writingRefs[k])).join('')}
+    </details>
+  </div>`;
+}
 function studyAnswers(q,visible){
+  if(q.writing)return visible?`<div class="modelAnswer"><strong>答题思路</strong>${writtenAnswer(q)}</div>`:'';
   if(!q.options.length)return visible?`<div class="modelAnswer"><strong>参考作答</strong><div>${html(q.explanation)}</div></div>`:'';
   if(q.noScore){
     const options=q.pic?'':'<div class="studyOptions">'+q.options.map((o,i)=>`<div class="studyChoice"><b>${ABC[i]}</b>${optionText(o)}</div>`).join('')+'</div>';
@@ -456,8 +479,8 @@ function studyCard(q,i){
   const visible=mode!=='cover'||deck.shown.has(id);
   const expanded=mode==='full'||deck.shown.has(id);
   const reasoning=expanded&&q.options.length&&!q.noScore?(q.pic?analysisImage(q):`<div class="studyReason">${html(q.explanation)}</div>`):'';
-  const note=expanded?`<div class="tiny studySource">${esc(S[q.source].title)} · ${esc(q.number)}${q.refs&&ref(q.refs)?'<br>'+esc(ref(q.refs)):''}</div>`:'';
-  const topic=`<span>${esc(q.category)} · ${type(q)} · ${esc(S[q.source].year)}</span>`;
+  const note=expanded&&!q.writing?`<div class="tiny studySource">${esc(S[q.source].title)} · ${esc(q.number)}${q.refs&&ref(q.refs)?'<br>'+esc(ref(q.refs)):''}</div>`:'';
+  const topic=`<span>${esc(q.writing?.group||q.category)} · ${type(q)} · ${esc(S[q.source].year)}</span>`;
   return `<article class="panel studyCard" id="card-${id}" data-n="${i}">
     <div class="row"><div class="meta"><strong>${String(i+1).padStart(2,'0')}</strong>${topic}${meta(q.kind,q.kind==='公开题'?'':'alt')}</div>
     <button class="studyStar" data-a="studyStar" data-v="${id}" aria-label="收藏" aria-pressed="${starred(q)}">${starred(q)?'★':'☆'}</button></div>
@@ -468,7 +491,7 @@ function studyCard(q,i){
     <div class="studyMarks">
       <button data-a="studyKnown" data-v="${id}" aria-pressed="${tag==='known'}"><span>✓</span>已掌握</button>
       <button data-a="studyFocusMark" data-v="${id}" aria-pressed="${tag==='focus'}"><span>⚑</span>重点记忆</button>
-      ${mode==='quick'?btn(expanded?'收起':q.noScore?'出处':q.options.length?'解析':'出处','studyReveal',id,'text'):''}
+      ${mode==='quick'&&!q.writing?btn(expanded?'收起':q.noScore?'出处':q.options.length?'解析':'出处','studyReveal',id,'text'):''}
     </div></article>`;
 }
 function studyPosition(i){
@@ -538,7 +561,7 @@ function studyFilter(){
   const opts=Object.entries(studyFlags).map(([k,t])=>[k,t+' · '+studyRows({...f,flag:k}).length]);
   modal('筛选题目',`<div class="studyFields">
     ${f.ids.length?`<label class="subsetCheck"><input type="checkbox" id="keepSubset" checked>限定在${esc(f.label)}（${f.ids.length} 题）</label>`:''}
-    <label>专项${select('studyCat',[['','全部专项'],...cats],f.cat,'专项')}</label>
+    <label>专项${select('studyCat',[['','推荐专项'],...moduleCats],f.cat,'专项')}</label>
     <label>资料年份${select('studyYear',[['','全部年份'],...studyYears],f.year,'资料年份')}</label>
     <label>题目来源${select('studyKind',[['','全部来源'],...studyKinds.filter(k=>k!=='模拟卷'||f.ids.some(id=>I[id]?.kind===k))],f.kind,'题目来源')}</label>
     <label>复习状态${select('studyFlag',opts,f.flag,'复习状态')}</label>
@@ -584,7 +607,7 @@ function studyAction(a,v){
       }
       showStudy();return;
     }
-    case 'studyAdded':showStudy(Q.filter(q=>q.recheck),'新题练习');return;
+    case 'studyAdded':showStudy(coreQuestions.filter(q=>q.recheck),'新题练习');return;
     case 'studyOpen':showStudy();return;
     case 'studyList':showStudy(rows,'当前题目列表');return;
     case 'studySource':showStudy(bySrc(v),S[v].title);return;
@@ -645,24 +668,25 @@ function bridge(){
 }
 const attempted=q=>practiced(q)&&!lastSeen.get(q.id)?.missed;
 function moduleRow(cat){
-  const a=Q.filter(q=>q.category===cat),n=a.filter(attempted).length;
-  const [caption,shape]=moduleInfo[cat];
+  const a=Q.filter(q=>inModule(q,cat)),n=a.filter(attempted).length;
+  const writing=writingGroups.find(g=>groupName(g)===cat);
+  const [caption,shape]=moduleInfo[writing?'主观题':cat];
   const active=moduleActive(cat);
   return `<div class="moduleRow">
     <button class="moduleName" data-a="category" data-v="${cat}" aria-label="${cat}题目列表">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><path d="${shape}"/></svg>
-      <span><strong>${cat==='公共基础'?'常识判断':cat==='集团知识'?'子公司与业务':cat}</strong>${priorityCats.includes(cat)?meta('优先'):''}
-      <small>${n?'已练 '+n+' / '+a.length:caption}</small></span>
+      <span><strong>${writing||(cat==='公共基础'?'常识判断':cat==='集团知识'?'子公司与业务':cat)}</strong>${priorityCats.includes(cat)?meta('优先'):''}
+      <small>${n?'已练 '+n+' / '+a.length:writing?a.length+' 题':caption}</small></span>
     </button>
     <div class="moduleButtons" role="group" aria-label="${cat}">${btn('背题','studyModule',cat,'text')+btn(active?'继续':n===a.length?'重练':'练习','moduleRun',cat,'btn small'+(active||priorityCats.includes(cat)?' primary':''))}</div>
   </div>`;
 }
 function moduleActive(cat){
-  return db.run&&!db.run.exam&&db.run.name===cat&&db.run.ids.every(id=>I[id]?.category===cat);
+  return db.run&&!db.run.exam&&db.run.name===cat&&db.run.ids.every(id=>inModule(I[id],cat));
 }
 function practiceModule(cat){
   if(moduleActive(cat))return action('resume');
-  const items=Q.filter(q=>q.category===cat),fresh=items.filter(q=>!attempted(q));
+  const items=Q.filter(q=>inModule(q,cat)),fresh=items.filter(q=>!attempted(q));
   start(fresh.length?fresh:items,cat);
 }
 function recommendedPapers(){
@@ -675,8 +699,8 @@ function home(){
   return `<div class="hero sprint">${bridge()}
     <div class="eyebrow">建议复习时间</div>
     <h1>行测 <em>75%</em></h1>
-    <p><span>集团知识 <b>15%</b></span><span>主观题 <b>5%</b></span><span>财务专业 <b>5%</b></span></p>
-    <div class="actions">${btn('快速背题','studyOpen','','btn gold')+btn(bad?'错题本 '+bad:'错题本','mine','wrong','btn ghost')+btn('全部题目','library','','btn ghost')}</div>
+    <p><span>集团知识 <b>15%</b></span><span>主观题 <b>10%</b></span></p>
+    <div class="actions">${btn('快速背题','studyOpen','','btn gold')+btn(bad?'错题本 '+bad:'错题本','mine','wrong','btn ghost')+btn('主观题','writingJump','','btn ghost')}</div>
   </div>
   ${resumeBlock()}
   <div class="plan">
@@ -688,9 +712,9 @@ function home(){
       ${title('集团知识',btn('成员与业务','companyGuide','','text'))}
       <div class="panel modules">${moduleRow('集团知识')}</div>
     </section>
-    <section class="extras">
-      ${title('补充练习','')}
-      <div class="panel modules">${moduleRow('主观题')}${moduleRow('财务专业')}</div>
+    <section class="extras" id="writingFocus">
+      ${title('主观题',btn('全部 '+Q.filter(q=>q.writing).length+' 题','category','主观题','text'))}
+      <div class="panel modules">${writingGroups.map(g=>moduleRow(groupName(g))).join('')}</div>
     </section>
     ${recommended.length?`<section class="setFocus">
       ${title('行测整卷',btn('全部 '+sets.length+' 套','go','exam','text'))}
@@ -732,7 +756,7 @@ function ref(u){return (u||'').split(',').map(t=>/^\d+$/.test(t)?'募集说明�
 
 
 let rows=[],sourceScroll=0,oldPage='home',listPos=0;
-function filterUI(){return `<div class="filters"><input id="search" type="search" value="${esc(filters.query)}" placeholder="搜题干、知识点或选项" aria-label="搜索">${select('cat',[['','所有专项'],...cats],filters.cat,'专项')}${select('kind',[['','全部来源'],'公开题','改编','原创','延伸',...(page==='mine'?['模拟卷']:[])],filters.kind,'来源类型')}${select('type',[['','所有题型'],'单选','多选','判断','主观'],filters.type,'题型')}${select('done',[['','全部进度'],['done','已练'],['new','未练']],filters.done,'进度')}</div><div id="results"></div>`}
+function filterUI(){return `<div class="filters"><input id="search" type="search" value="${esc(filters.query)}" placeholder="搜题干、知识点或选项" aria-label="搜索">${select('cat',[['','所有专项'],...moduleCats],filters.cat,'专项')}${select('kind',[['','全部来源'],'公开题','改编','原创','延伸',...(page==='mine'?['模拟卷']:[])],filters.kind,'来源类型')}${select('type',[['','所有题型'],'单选','多选','判断','主观'],filters.type,'题型')}${select('done',[['','全部进度'],['done','已练'],['new','未练']],filters.done,'进度')}</div><div id="results"></div>`}
 function library(){return `${source?btn('返回历年题库','backsrc','','text'):''}<h1>${source?esc(S[source].title):(filters.added?'新题练习':filters.cat||'全部题目')}</h1>${filterUI()}`}
 function collection(){return `<h1>错题与收藏</h1><div class="tabs">${[['wrong','错题本'],['star','我的收藏'],['done','练习历史']].map(([k,t])=>btn(t,'mine',k,k==mine?'on':'')).join('')}</div><p class="tiny">错题重新答对后自动移出错题本，收藏会保留。主观题按自评记录。</p>${filterUI()}`}
 function matchesQuery(q,query){
@@ -744,7 +768,7 @@ function matchesQuery(q,query){
 function showList(){
 const query=filters.query?.trim().toLowerCase();
 let a=page=='mine'?allItems.filter(mine=='star'?starred:mine=='wrong'?wrong:practiced).sort((a,b)=>(db.marks[b.id]?.date||0)-(db.marks[a.id]?.date||0)):source?bySrc(source):Q;
-rows=a.filter(q=>(!filters.added||q.recheck)&&(!filters.cat||q.category==filters.cat)&&(!filters.kind||q.kind==filters.kind)&&(!filters.type||type(q)==filters.type)&&(!filters.done||practiced(q)==(filters.done=='done'))&&(!query||matchesQuery(q,query)));
+rows=a.filter(q=>(!filters.added||q.recheck&&coreCats.includes(q.category))&&(!filters.cat||inModule(q,filters.cat))&&(!filters.kind||q.kind==filters.kind)&&(!filters.type||type(q)==filters.type)&&(!filters.done||practiced(q)==(filters.done=='done'))&&(!query||matchesQuery(q,query)));
 $('#results').innerHTML=`<div class="row"><strong>${rows.length} 道题</strong><div class="actions">${btn('背题','studyList','','btn small',!rows.length)+btn('顺序练习','begin','seq','btn primary small',!rows.length)}${btn('随机练习','begin','shuffle','btn small',!rows.length)}</div></div><div class="panel">${rows.length?rows.slice(0,limit).map((q,i)=>`<button class="item" data-a="at" data-v="${i}"><div class="meta">${meta(q.category)}${meta(q.kind,q.kind=='公开题'?'':'alt')} ${type(q)} · ${S[q.source].year} ${starred(q)?'★':''} ${wrong(q)?meta('待订正','bad'):practiced(q)?'已练':''}</div><span class="excerpt">${esc(q.pic?S[q.source].title+' · '+q.stem:q.stem)}</span></button>`).join(''):'<p class="sub">当前没有符合条件的题目。</p>'}${rows.length>limit?btn('继续显示 30 道','more','','text'):''}</div>`}
 function list(fields={},src='',mode=''){source=src;filters={year:filters.year,...fields};mine=mode;limit=30;go(mode?'mine':'library')}
 function papers(){
@@ -771,14 +795,14 @@ function paperCards(group){
 }
 function exam(){return `${resumeBlock()}${papers()}
 <div class="panel" id="examBuilder"><h2>自主组卷</h2><div class="examfields">
-<label>出题范围${select('scope',[['aptitude','行测综合卷'],['mix','总部财务综合卷'],['all','全部专项随机'],...cats.filter(c=>c!='主观题')])}</label><label>题目来源${select('what',[['','全部题目'],'公开题','改编','原创','延伸'])}</label>
+<label>出题范围${select('scope',[['aptitude','行测综合卷'],['mix','总部财务综合卷'],['all','全部专项随机'],...aptitudeCats,'集团知识','财务专业'])}</label><label>题目来源${select('what',[['','全部题目'],'公开题','改编','原创','延伸'])}</label>
 <label>客观题数量${select('size',[10,20,30,50,80,100],30)}</label><label>答题时间${select('minutes',[10,20,30,45,60,90,120].map(n=>[n,n+' 分钟']),45)}</label><label>另加主观题${select('written',[[0,'不加'],[1,'1 道'],[2,'2 道'],[3,'3 道']],0)}</label></div><div id="estimate" class="hint"></div>${btn('开始计时','startExam','','btn primary')}</div>
 ${db.past.length?title('历次模拟考试')+db.past.map((v,i)=>`<div class="panel row"><div><b>${esc(v.name)} · ${v.grade} 分</b><div class="tiny">${new Date(v.ended).toLocaleString('zh-CN')}　客观题答对 ${v.good}/${v.total}</div></div>${btn('查阅试卷','past',i,'btn small')}</div>`).join(''):''}`}
 function pool(){
   const kind=$('#what').value,scope=$('#scope').value;
   const a=Q.filter(q=>!kind||q.kind===kind);
   const included=q=>scope==='aptitude'?aptitudeCats.includes(q.category):scope==='mix'||scope==='all'||q.category===scope;
-  return [a.filter(q=>q.options.length&&included(q)),a.filter(q=>!q.options.length)];
+  return [a.filter(q=>q.options.length&&included(q)),a.filter(q=>!q.options.length&&(scope==='mix'||scope==='财务专业'||scope==='all'||q.writing))];
 }
 function estimate(){
   const [a,b]=pool(),n=Math.min(+$('#size').value,a.length),k=Math.min(+$('#written').value,b.length);
@@ -850,9 +874,9 @@ function work(){
 let r=session,id=r.ids[r.pos],q=I[id],done=r.ended,testing=r.exam&&!done,locked=!!done||(!testing&&r.picks[id]!==undefined),v=r.picks[id]??r.draft[id]??(q.options.length?[]:''),correct=!!score(r.picks[id],q),multi=q.multiple||q.answer.length>1,answered=Object.keys(r.picks).length;
 const imageOptions=q.pic&&!q.tableOnly;
 let opts=q.options.map((o,i)=>{let picked=v.includes(i),a=q.answer.includes(i);return `<button data-a="pick" data-v="${i}" aria-pressed="${picked}" class="option ${multi?'multi':''} ${imageOptions?'gridopt':''} ${locked&&!q.noScore?(a?'good':picked?'err':''):picked?'selected':''}" ${locked?'disabled':''}><i>${ABC[i]}</i>${imageOptions?'':optionText(o)}${locked&&!q.noScore&&(a||picked)&&!imageOptions?'<b>'+(a?'正确':'误选')+'</b>':''}</button>`}).join('');
-let subj=!q.options.length,explain=locked?`<div class="result ${!subj&&!correct&&!q.noScore?'bad':''}"><b>${subj?'参考作答':q.noScore?'争议题 · 不计分　所选 '+letters(v):(correct?'回答正确':v.length?'回答错误':'未答')+'　参考答案 '+q.answer.map(i=>ABC[i]).join('')+(correct?'':'　所选 '+(v.map(i=>ABC[i]).join('')||'无'))}</b>${answerSource(q)}${q.pic?analysisImage(q):'<p class="prose">'+esc(q.explanation)+'</p>'}${q.refs?'<p class="tiny">'+esc(ref(q.refs))+'</p>':''}${subj?`<div class="actions btnrow">${btn('已掌握','self','ok','btn small '+(r.self[id]===true?'primary':''))}${btn('加入错题','self','no','btn small '+(r.self[id]===false?'primary':''))}</div>`:''}</div>`:'';
+let subj=!q.options.length,explain=locked?`<div class="result ${!subj&&!correct&&!q.noScore?'bad':''}"><b>${q.writing?'答题思路':subj?'参考作答':q.noScore?'争议题 · 不计分　所选 '+letters(v):(correct?'回答正确':v.length?'回答错误':'未答')+'　参考答案 '+q.answer.map(i=>ABC[i]).join('')+(correct?'':'　所选 '+(v.map(i=>ABC[i]).join('')||'无'))}</b>${answerSource(q)}${q.writing?writtenAnswer(q):q.pic?analysisImage(q):'<p class="prose">'+esc(q.explanation)+'</p>'}${q.refs?'<p class="tiny">'+esc(ref(q.refs))+'</p>':''}${subj?`<div class="actions btnrow">${btn('已掌握','self','ok','btn small '+(r.self[id]===true?'primary':''))}${btn('加入错题','self','no','btn small '+(r.self[id]===false?'primary':''))}</div>`:''}</div>`:'';
 return `<div class="quiz"><div class="qtop"><div class="row">${r.reviewUid?btn('返回记录','backLog','','text'):btn(done?'成绩':'暂存退出','leave','','text')}<div class="actions">${r.reviewUid?'<span class="tiny">'+formatDate(r.ended)+'</span>':testing&&r.until?'<span class="time"></span>':''}${r.reviewUid?'':btn((r.pos+1)+' / '+r.ids.length+' · 答题卡','jumpList','','btn small')}${done?'':btn(testing?'交卷':'结束练习','submit','','btn small')}</div></div>${bar(answered,r.ids.length)}</div>
-<div class="panel question"><div class="row"><div class="meta">${meta(type(q)+'题')}${meta(q.category)}${meta(q.kind,'alt')}${esc(q.topic||'')}</div>${btn(starred(q)?'★':'☆','star',id,'fav')}</div>
+<div class="panel question"><div class="row"><div class="meta">${meta(type(q)+'题')}${meta(q.writing?.group||q.category)}${meta(q.kind,'alt')}${esc(q.topic||'')}</div>${btn(starred(q)?'★':'☆','star',id,'fav')}</div>
 <p class="tiny" style="margin-top:12px">${esc(S[q.source].title)}　·　${q.kind=='延伸'?'参考题号 ':''}${esc(q.number)}</p>
 ${readingBlock(q)}${q.pic?clip(q,q.pic):''}${imageOptions?'':'<div class="stem">'+esc(q.stem)+'</div>'}
 ${subj?`<textarea id="writtenAnswer" maxlength="6000" ${locked?'readonly':''} placeholder="写下答题要点，或在纸上作答">${esc(v)}</textarea>`:imageOptions?'<div class="optgrid">'+opts+'</div>':opts}
@@ -910,6 +934,7 @@ if(a.startsWith('study'))return studyAction(a,v);
 let r=session,id=r?.ids[r.pos],q=I[id];
 if(a=='go'||a=='home'){if(v=='sources')filters.year='';go(v||'home');return}
 switch(a){
+case 'writingJump':$('#writingFocus').scrollIntoView({block:'start'});break;
 case 'companyGuide':guideTab=2;go('guide');break;
 case 'moduleRun':practiceModule(v);break;
 case 'account':cloud?.show(modal);break;
@@ -946,7 +971,7 @@ case 'sheet':$('#p'+v).scrollIntoView();break;
 case 'pdf':localPDF(v);break;
 
 case 'top':scrollTo(0,0);break;
-case 'random':start(shuffle(Q),'随机练习');break;
+case 'random':start(shuffle(coreQuestions),'随机练习');break;
 case 'begin':start(v=='seq'?rows:shuffle(rows),filters.cat||S[source]?.title||pages[page]||'筛选练习');break;
 case 'original':start(bySrc(v).filter(q=>q.kind=='公开题'),S[v].title);break;
 case 'at':start(rows,filters.cat||S[source]?.title||'选题练习',+v);break;
