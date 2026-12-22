@@ -21,8 +21,11 @@ const cats=[...coreCats,'其他主观题','财务专业'];
 const coreQuestions=Q.filter(q=>coreCats.includes(q.category));
 const writingGroups=[...new Set(Q.filter(q=>q.writing).map(q=>q.writing.group))];
 const groupName=group=>'主观题 · '+group;
-const moduleCats=[...coreCats,...writingGroups.map(groupName),'其他主观题','财务专业'];
-const inModule=(q,cat)=>q?.category===cat||!!q?.writing&&groupName(q.writing.group)===cat;
+const companySet='集团新题';
+const companyGroups=[...new Set(Q.filter(q=>q.company).map(q=>q.company.group))];
+const moduleCats=[...coreCats,companySet,...companyGroups,...writingGroups.map(groupName),'其他主观题','财务专业'];
+const inModule=(q,cat)=>q?.category===cat||!!q?.writing&&groupName(q.writing.group)===cat
+  ||!!q?.company&&(cat===companySet||q.company.group===cat);
 const recommended=sets.filter(p=>aptitudeCats.every(c=>p.items.some(q=>q.category===c)));
 const pages={home:'练习',sources:'历年题库',guide:'知识手册',exam:'模拟考试',mine:'错题收藏'},ABC='ABCDEFGH';
 
@@ -487,7 +490,7 @@ function studyCard(q,i){
     ${readingBlock(q)}${q.pic?clip(q,q.pic):''}${!q.pic||q.tableOnly?`<h3>${html(q.stem)}</h3>`:''}
     ${studyAnswers(q,visible)}${visible?answerSource(q):''}
     ${mode==='cover'?btn(visible?'收起答案':'查看答案','studyReveal',id,'studyReveal'):''}
-    ${reasoning}${note}
+    ${reasoning}${note}${expanded?companyLinks(q):''}
     <div class="studyMarks">
       <button data-a="studyKnown" data-v="${id}" aria-pressed="${tag==='known'}"><span>✓</span>已掌握</button>
       <button data-a="studyFocusMark" data-v="${id}" aria-pressed="${tag==='focus'}"><span>⚑</span>重点记忆</button>
@@ -670,15 +673,15 @@ const attempted=q=>practiced(q)&&!lastSeen.get(q.id)?.missed;
 function moduleRow(cat){
   const a=Q.filter(q=>inModule(q,cat)),n=a.filter(attempted).length;
   const writing=writingGroups.find(g=>groupName(g)===cat);
-  const [caption,shape]=moduleInfo[writing?'主观题':cat];
+  const [caption,shape]=moduleInfo[writing?'主观题':cat===companySet?'集团知识':cat];
   const active=moduleActive(cat);
   return `<div class="moduleRow">
     <button class="moduleName" data-a="category" data-v="${cat}" aria-label="${cat}题目列表">
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><path d="${shape}"/></svg>
-      <span><strong>${writing||(cat==='公共基础'?'常识判断':cat==='集团知识'?'子公司与业务':cat)}</strong>${priorityCats.includes(cat)?meta('优先'):''}
-      <small>${n?'已练 '+n+' / '+a.length:writing?a.length+' 题':caption}</small></span>
+      <span><strong>${writing||(cat==='公共基础'?'常识判断':cat==='集团知识'?'集团全部题':cat)}</strong>${priorityCats.includes(cat)?meta('优先'):''}
+      <small>${n?'已练 '+n+' / '+a.length:writing||cat===companySet||cat==='集团知识'?a.length+' 题':caption}</small></span>
     </button>
-    <div class="moduleButtons" role="group" aria-label="${cat}">${btn('背题','studyModule',cat,'text')+btn(active?'继续':n===a.length?'重练':'练习','moduleRun',cat,'btn small'+(active||priorityCats.includes(cat)?' primary':''))}</div>
+    <div class="moduleButtons" role="group" aria-label="${cat}">${btn('背题','studyModule',cat,'text')+btn(active?'继续':n===a.length?'重练':'练习','moduleRun',cat,'btn small'+(active||cat===companySet||priorityCats.includes(cat)?' primary':''))}</div>
   </div>`;
 }
 function moduleActive(cat){
@@ -709,8 +712,8 @@ function home(){
       <div class="panel modules">${aptitudeCats.map(moduleRow).join('')}</div>
     </section>
     <section class="companyFocus">
-      ${title('集团知识',btn('成员与业务','companyGuide','','text'))}
-      <div class="panel modules">${moduleRow('集团知识')}</div>
+      ${title('集团知识',btn('集团速记','companyGuide','','text'))}
+      <div class="panel modules">${moduleRow(companySet)}${moduleRow('集团知识')}</div>
     </section>
     <section class="extras" id="writingFocus">
       ${title('主观题',btn('全部 '+Q.filter(q=>q.writing).length+' 题','category','主观题','text'))}
@@ -734,7 +737,7 @@ function sources(){
 let years=[2026,2025,2024,2023,2022];
 return `<h1>历年题库</h1><div class="tabs">${['全部',...years,'财务专项','命题依据'].map(t=>btn(t,'year',t,filters.year==String(t)||(!filters.year&&t=='全部')?'on':'')).join('')}</div><div id="sources">${[...years,'财务专项','命题依据'].map(t=>{
 if(filters.year&&filters.year!='全部'&&filters.year!=t)return '';
-let list=Object.values(S).filter(s=>{if(s.id.startsWith('da')||['finbao','finhui','finda'].includes(s.id))return t=='财务专项';if(s.id.startsWith('fin')||s.id=='sd')return t=='命题依据';return s.year===t});
+let list=Object.values(S).filter(s=>{if(s.id.startsWith('da')||['finbao','finhui','finda'].includes(s.id))return t=='财务专项';if(s.id.startsWith('fin')||s.id=='sd'||s.id==='company2026')return t=='命题依据';return s.year===t});
 return title(t+(typeof t=='number'?' 年':''),meta(list.length+' 份'))+list.map(s=>{
 let set=sets.find(p=>p.source===s.id),a=bySrc(s.id),n=a.filter(q=>q.kind=='公开题').length,raw=D.raw[s.id],pic=D.pics[s.id],pdf=D.pdfs[s.id];
 const tag=set?meta((set.supplement?'补充卷':'模拟卷')+' · '+set.items.length+' 题'):a.length?meta('分题练习','alt'):'';
@@ -751,7 +754,44 @@ async function readText(k){
   }catch{target.innerHTML='原文暂时未加载成功。 '+btn('重试','reloadText',k,'btn small')}
 }
 function archive(){let pics=D.pics[source],v=D.raw[source];return `<div class="actions">${btn('返回资料','backsrc','','text')}${bySrc(source).length?btn('查看配套题','source',source,'text'):''}</div><h2 class="title">${esc(S[source].title)}</h2>${pics?`<div class="tabs">${pics.map((_,i)=>btn('第 '+(i+1)+' 页','sheet',i)).join('')}</div>`+pics.map((_,i)=>`<img class="origpage archive" id="p${i}" loading="lazy" alt="预览第${i+1}页" data-picture="${pics[i]}">`).join(''):`<div id="rawText" class="reader panel" role="status">正在加载原文…</div>`}${btn('回到顶部','top','','text')}`}
-function guide(){let h=D.guide.split('#').filter(Boolean),v=h[guideTab]?.trim().split('\n').slice(1)||[];return `<h1>知识手册</h1><div class="tabs">${[...h.map(x=>x.split('\n')[0]),'成员名录'].map((t,i)=>btn(t,'guide',i,i==guideTab?'on':'')).join('')}</div>${guideTab==4?'<p class="sub">官网直属企业信息公开目录的 31 个条目，含分公司和中心，按页面顺序排列。</p>'+D.names.map((a,i)=>`<div class="panel"><b>官网第 ${i+1} 页</b><ol start="${1+i*15}">${a.map(n=>'<li>'+esc(n)+'</li>').join('')}</ol></div>`).join(''):'<div class="panel">'+v.map(r=>{let [t,a,u]=r.split('|');return `<div class="guide"><b>${esc(t)}</b><div>${esc(a)}<p class="tiny">${ref(u)}</p></div></div>`}).join('')+'</div>'}<div class="actions btnrow">${btn('练集团知识','category','集团知识','btn primary')}${btn('练财务专业','category','财务专业')}</div>`}
+function companyLinks(q){
+  if(!q.company)return '';
+  const links=q.company.refs.map(k=>{
+    const [name,url]=D.companySources[k];
+    return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)} ↗</a>`;
+  });
+  return '<details class="companyLinks"><summary>查阅依据</summary>'+links.join('')+'</details>';
+}
+let companySearch='';
+function companyChapters(){
+  const key=companySearch.trim().replace(/\s/g,'').toLowerCase();
+  return companyGroups.map(group=>{
+    const all=Q.filter(q=>q.company?.group===group);
+    const found=all.filter(q=>[group,q.company.label,q.explanation].join(' ').replace(/\s/g,'').toLowerCase().includes(key));
+    if(!found.length)return '';
+    const active=moduleActive(group),n=all.filter(attempted).length;
+    return `<details class="panel chapter" ${key?'open':''}>
+      <summary>${esc(group)}<small>${key?'匹配 '+found.length+' 条':n?'已练 '+n+' / '+all.length:all.length+' 题'}</small></summary>
+      <div class="actions">${btn('背本章','studyModule',group,'text')+btn(active?'继续练习':'练本章','moduleRun',group,'btn small primary')}</div>
+      ${found.map(q=>`<div class="guide"><b>${esc(q.company.label)}</b><div>${esc(q.explanation)}${companyLinks(q)}</div></div>`).join('')}
+    </details>`;
+  }).join('')||'<p class="sub">没有匹配的知识点，换个关键词试试。</p>';
+}
+function guide(){
+  const sections=D.guide.split('#').filter(Boolean).map(s=>s.trim().split('\n'));
+  const tabs=['集团速记',...sections.map(s=>s[0]),'成员名录'];
+  const header=`<h1>知识手册</h1><div class="tabs">${tabs.map((t,i)=>btn(t,'guide',i,i===guideTab?'on':'')).join('')}</div>`;
+  if(guideTab===0)return header+`<input type="search" id="companySearch" aria-label="搜索集团速记" placeholder="搜速记，如蜀道装备、两路、支柱" value="${esc(companySearch)}">
+    <div id="companyChapters">${companyChapters()}</div>`;
+  const body=guideTab===tabs.length-1?'<p class="sub">官网直属企业信息公开目录的 31 个条目，含分公司和中心，按页面顺序排列。</p>'+D.names.map((a,i)=>`<div class="panel"><b>官网第 ${i+1} 页</b><ol start="${1+i*15}">${a.map(n=>'<li>'+esc(n)+'</li>').join('')}</ol></div>`).join(''):
+    '<div class="panel">'+sections[guideTab-1].slice(1).map(r=>{let [t,a,u]=r.split('|');return `<div class="guide"><b>${esc(t)}</b><div>${esc(a)}<p class="tiny">${ref(u)}</p></div></div>`}).join('')+'</div>';
+  return header+body+`<div class="actions btnrow">${btn('练集团知识','category','集团知识','btn primary')}${btn('练财务专业','category','财务专业')}</div>`;
+}
+main.addEventListener('input',e=>{
+  if(e.target.id!=='companySearch')return;
+  companySearch=e.target.value;
+  $('#companyChapters').innerHTML=companyChapters();
+});
 function ref(u){return (u||'').split(',').map(t=>/^\d+$/.test(t)?'募集说明书 PDF 第 '+t+' 页':({turn10search0:'官网名录 1',turn10search5:'官网名录 2',dir3:'官网名录 3',turn10search1:'集团官网简介',turn96search1:'集团 2026 年 11 月新闻',business:'官网业务板块',turn10search6:'集团 2025 年报道',turn27search2:'集团揭牌公告',turn29search0:'官网企业文化',turn104search1:'企业会计准则第 33 号',turn39search3:'服务区调研',turn87search1:'集团三季度经营分析会',turn25search0:'管理提升推进会',turn25search3:'财务总监培训',turn77search1:'财务共享',reits:'达渝高速案例',turn86search14:'信用评级报告'}[t]||'')).join('　')}
 
 
@@ -760,7 +800,7 @@ function filterUI(){return `<div class="filters"><input id="search" type="search
 function library(){return `${source?btn('返回历年题库','backsrc','','text'):''}<h1>${source?esc(S[source].title):(filters.added?'新题练习':filters.cat||'全部题目')}</h1>${filterUI()}`}
 function collection(){return `<h1>错题与收藏</h1><div class="tabs">${[['wrong','错题本'],['star','我的收藏'],['done','练习历史']].map(([k,t])=>btn(t,'mine',k,k==mine?'on':'')).join('')}</div><p class="tiny">错题重新答对后自动移出错题本，收藏会保留。主观题按自评记录。</p>${filterUI()}`}
 function matchesQuery(q,query){
-  const text=[q.stem,q.topic,...q.options,S[q.source].title].join(' ').toLowerCase();
+  const text=[q.stem,q.topic,q.company?.label,q.company?.group,...q.options,S[q.source].title].join(' ').toLowerCase();
   if(text.includes(query))return true;
   const compact=query.replace(/\s+/g,'');
   return q.options.some(o=>o.includes('　')&&o.replaceAll('　','').includes(compact));
@@ -874,7 +914,7 @@ function work(){
 let r=session,id=r.ids[r.pos],q=I[id],done=r.ended,testing=r.exam&&!done,locked=!!done||(!testing&&r.picks[id]!==undefined),v=r.picks[id]??r.draft[id]??(q.options.length?[]:''),correct=!!score(r.picks[id],q),multi=q.multiple||q.answer.length>1,answered=Object.keys(r.picks).length;
 const imageOptions=q.pic&&!q.tableOnly;
 let opts=q.options.map((o,i)=>{let picked=v.includes(i),a=q.answer.includes(i);return `<button data-a="pick" data-v="${i}" aria-pressed="${picked}" class="option ${multi?'multi':''} ${imageOptions?'gridopt':''} ${locked&&!q.noScore?(a?'good':picked?'err':''):picked?'selected':''}" ${locked?'disabled':''}><i>${ABC[i]}</i>${imageOptions?'':optionText(o)}${locked&&!q.noScore&&(a||picked)&&!imageOptions?'<b>'+(a?'正确':'误选')+'</b>':''}</button>`}).join('');
-let subj=!q.options.length,explain=locked?`<div class="result ${!subj&&!correct&&!q.noScore?'bad':''}"><b>${q.writing?'答题思路':subj?'参考作答':q.noScore?'争议题 · 不计分　所选 '+letters(v):(correct?'回答正确':v.length?'回答错误':'未答')+'　参考答案 '+q.answer.map(i=>ABC[i]).join('')+(correct?'':'　所选 '+(v.map(i=>ABC[i]).join('')||'无'))}</b>${answerSource(q)}${q.writing?writtenAnswer(q):q.pic?analysisImage(q):'<p class="prose">'+esc(q.explanation)+'</p>'}${q.refs?'<p class="tiny">'+esc(ref(q.refs))+'</p>':''}${subj?`<div class="actions btnrow">${btn('已掌握','self','ok','btn small '+(r.self[id]===true?'primary':''))}${btn('加入错题','self','no','btn small '+(r.self[id]===false?'primary':''))}</div>`:''}</div>`:'';
+let subj=!q.options.length,explain=locked?`<div class="result ${!subj&&!correct&&!q.noScore?'bad':''}"><b>${q.writing?'答题思路':subj?'参考作答':q.noScore?'争议题 · 不计分　所选 '+letters(v):(correct?'回答正确':v.length?'回答错误':'未答')+'　参考答案 '+q.answer.map(i=>ABC[i]).join('')+(correct?'':'　所选 '+(v.map(i=>ABC[i]).join('')||'无'))}</b>${answerSource(q)}${q.writing?writtenAnswer(q):q.pic?analysisImage(q):'<p class="prose">'+esc(q.explanation)+'</p>'}${companyLinks(q)}${q.refs?'<p class="tiny">'+esc(ref(q.refs))+'</p>':''}${subj?`<div class="actions btnrow">${btn('已掌握','self','ok','btn small '+(r.self[id]===true?'primary':''))}${btn('加入错题','self','no','btn small '+(r.self[id]===false?'primary':''))}</div>`:''}</div>`:'';
 return `<div class="quiz"><div class="qtop"><div class="row">${r.reviewUid?btn('返回记录','backLog','','text'):btn(done?'成绩':'暂存退出','leave','','text')}<div class="actions">${r.reviewUid?'<span class="tiny">'+formatDate(r.ended)+'</span>':testing&&r.until?'<span class="time"></span>':''}${r.reviewUid?'':btn((r.pos+1)+' / '+r.ids.length+' · 答题卡','jumpList','','btn small')}${done?'':btn(testing?'交卷':'结束练习','submit','','btn small')}</div></div>${bar(answered,r.ids.length)}</div>
 <div class="panel question"><div class="row"><div class="meta">${meta(type(q)+'题')}${meta(q.writing?.group||q.category)}${meta(q.kind,'alt')}${esc(q.topic||'')}</div>${btn(starred(q)?'★':'☆','star',id,'fav')}</div>
 <p class="tiny" style="margin-top:12px">${esc(S[q.source].title)}　·　${q.kind=='延伸'?'参考题号 ':''}${esc(q.number)}</p>
@@ -935,7 +975,7 @@ let r=session,id=r?.ids[r.pos],q=I[id];
 if(a=='go'||a=='home'){if(v=='sources')filters.year='';go(v||'home');return}
 switch(a){
 case 'writingJump':$('#writingFocus').scrollIntoView({block:'start'});break;
-case 'companyGuide':guideTab=2;go('guide');break;
+case 'companyGuide':guideTab=0;companySearch='';go('guide');break;
 case 'moduleRun':practiceModule(v);break;
 case 'account':cloud?.show(modal);break;
 case 'syncNow':cloud?.sync();break;
